@@ -1,7 +1,46 @@
 import { app, shell, BrowserWindow, ipcMain, globalShortcut, screen } from 'electron'
 import { join } from 'path'
+import { spawn } from 'child_process'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
+
+// Window size. DOT_STRIP is a transparent strip under the cat where the green dot lives.
+// It must match the padding-bottom on .wrap in the CSS.
+const DOT_STRIP = 14
+const BASE_W = 190
+const BASE_H = 180 + DOT_STRIP
+
+// ---------- Guardian tuning ----------
+const HOTKEY = 'CommandOrControl+Shift+P'
+const ASK_AFTER_MS = 1200 // chat window must be in front this long before the cat asks
+const ASK_TIMEOUT_MS = 0 // no timeout - wait for user answer
+const COOLDOWN_MS = 30 * 60 * 1000 // after "not now" or a manual stop, no auto-prompts for this long
+const PAUSE_AFTER_MS = 1000 // away from the chat this long = watching pauses
+const ALERT_TTL_MS = 10 * 60 * 1000 // a saved alert only comes back if it's this fresh
+const ASK_TEXT = 'Want me to keep an eye on this chat?'
+
+let mainWin = null
+let bubbleExtra = 0 // how many px the window has grown upward for the speech bubble
+
+// ---------- Guardian state ----------
+// 'pet'      = normal desktop pet
+// 'asking'   = the Yes / Not now question is showing
+// 'watching' = watching the chat window (green dot on)
+// 'paused'   = you said yes, but you're in another window right now
+let guard = 'pet'
+let guardianReady = false
+let target = null // the window being watched: { proc, key }
+let pendingTarget = null // the window we're asking about
+let lastAlert = null // { text, mood, at } the most recent warning bubble
+let transient = null // short status message ("Okay, I'll keep an eye out")
+let cooldownUntil = 0
+let chatSince = 0
+let leftAt = 0
+let lastExternal = null // last non-Purrtect front window
+let lastLogged = ''
+let askTimer = null
+let sayTimer = null
+let fgProc = null
 
 // ---------- Thrown-in intro: parabolic flight, 3 bounces, squeak on each ----------
 function playIntro(win, onDone) {
@@ -9,16 +48,15 @@ function playIntro(win, onDone) {
   const [w, h] = win.getSize()
   const fromLeft = Math.random() < 0.5
 
-  const startX = fromLeft ? wa.x - w : wa.x + wa.width // just off-screen
+  const startX = fromLeft ? wa.x - w : wa.x + wa.width
   const startY = wa.y + 20
   const ground = wa.y + wa.height - h
-  const targetX = fromLeft ? wa.x + wa.width - w - 40 : wa.x + 40 // opposite corner
+  const targetX = fromLeft ? wa.x + wa.width - w - 40 : wa.x + 40
 
-  const G = 2200 // gravity, px/s^2
-  const VY0 = -700 // thrown slightly upward
+  const G = 2200
+  const VY0 = -700
   const DT = 1 / 120
 
-  // Precompute the whole path. Horizontal speed is applied afterwards by scaling.
   const build = (vx0) => {
     const pts = []
     let x = startX, y = startY, vx = vx0, vy = VY0, bounces = 0
@@ -29,9 +67,9 @@ function playIntro(win, onDone) {
       let hit = null
       if (y >= ground) {
         y = ground
-        hit = vy // impact speed, used for squeak volume
+        hit = vy
         if (bounces < 3 && vy > 150) {
-          vy = -vy * 0.5 // recoil
+          vy = -vy * 0.5
           vx *= 0.8
           bounces++
         } else {
@@ -48,13 +86,11 @@ function playIntro(win, onDone) {
   const k = (targetX - startX) / (unit[unit.length - 1].x - startX)
   const path = build(k)
 
-  // Send the squeak this many ms before the impact, to cover IPC + audio delay.
-  // Still late? Raise it. Too early? Lower it.
   const SOUND_LEAD_MS = 60
   const lead = Math.round(SOUND_LEAD_MS / 1000 / DT)
 
   const t0 = Date.now()
-  let j = 0 // how far we've looked ahead for bounces
+  let j = 0
   const timer = setInterval(() => {
     if (win.isDestroyed()) return clearInterval(timer)
     const idx = Math.min(path.length - 1, Math.floor((Date.now() - t0) / 1000 / DT))
@@ -82,7 +118,7 @@ let currentMood = 'idle'
 let teleportDue = false
 
 function startWandering(win) {
-  const next = () => 30000 + Math.random() * 20000 // 30 to 50 seconds
+  const next = () => 30000 + Math.random() * 20000
 
   const teleport = () => {
     const { x, y, width, height } = screen.getPrimaryDisplay().workArea
@@ -98,15 +134,14 @@ function startWandering(win) {
     win.setBounds({ x: Math.round(px), y: Math.round(py), width: w, height: h })
   }
 
-  // When the timer runs out, don't move yet. Just mark it as due.
   const arm = () => setTimeout(() => (teleportDue = true), next())
   arm()
 
-  // The renderer reports every animation change. Teleport only on a valid one.
   ipcMain.on('cat-mood', (_e, mood) => {
     const prev = currentMood
     currentMood = mood
     if (!teleportDue || win.isDestroyed()) return
+    if (guard === 'asking' || guard === 'watching') return // stay put near the chat
     if (NO_TELEPORT.has(prev) || NO_TELEPORT.has(mood)) return
     teleportDue = false
     teleport()
@@ -114,12 +149,256 @@ function startWandering(win) {
   })
 }
 
+// ---------- Front-window watcher (Windows): a hidden PowerShell prints the front window every 0.4s ----------
+const PS_SCRIPT = `
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+public class FG {
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll")] public static extern int GetWindowThreadProcessId(IntPtr h, out int pid);
+}
+"@
+while ($true) {
+  $h = [FG]::GetForegroundWindow()
+  $sb = New-Object System.Text.StringBuilder 512
+  [void][FG]::GetWindowText($h, $sb, 512)
+  $wpid = 0
+  [void][FG]::GetWindowThreadProcessId($h, [ref]$wpid)
+  $name = ""
+  try { $name = (Get-Process -Id $wpid -ErrorAction Stop).ProcessName } catch {}
+  Write-Output ("{0}|{1}|{2}" -f $wpid, $name, $sb.ToString())
+  Start-Sleep -Milliseconds 400
+}
+`
+
+function watchForeground(onChange) {
+  if (process.platform !== 'win32') return null
+  const ps = spawn(
+    'powershell.exe',
+    [
+      '-NoProfile',
+      '-NonInteractive',
+      '-ExecutionPolicy',
+      'Bypass',
+      '-EncodedCommand',
+      Buffer.from(PS_SCRIPT, 'utf16le').toString('base64')
+    ],
+    { windowsHide: true }
+  )
+  let buf = ''
+  ps.stdout.setEncoding('utf8')
+  ps.stdout.on('data', (d) => {
+    buf += d
+    let i
+    while ((i = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, i).trim()
+      buf = buf.slice(i + 1)
+      const [pid, proc, ...rest] = line.split('|')
+      if (pid) onChange({ pid: Number(pid), proc: (proc || '').toLowerCase(), title: rest.join('|') })
+    }
+  })
+  ps.on('error', (e) => console.error('[guardian] window watcher failed:', e.message))
+  return ps
+}
+
+// Which windows count as a chat? Add more to these lists any time.
+const CHAT_PROCS = new Set(['discord'])
+const BROWSERS = new Set(['chrome', 'msedge', 'firefox', 'brave', 'opera', 'vivaldi'])
+const CHAT_TITLES = ['discord', 'whatsapp', 'messenger', 'instagram', 'telegram', 'snapchat']
+
+function isChatWindow({ proc, title }) {
+  if (CHAT_PROCS.has(proc)) return true
+  if (BROWSERS.has(proc)) {
+    const t = title.toLowerCase()
+    return CHAT_TITLES.some((k) => t.includes(k))
+  }
+  return false
+}
+
+// What exactly do we follow once the user says yes?
+//  - a desktop app (Discord): the whole program
+//  - a known chat site in a browser: that site's name in the tab title, so switching tabs pauses
+//  - any other window: the whole program
+function chooseTarget(info) {
+  if (BROWSERS.has(info.proc)) {
+    const t = info.title.toLowerCase()
+    const key = CHAT_TITLES.find((k) => t.includes(k))
+    return { proc: info.proc, key: key || null }
+  }
+  return { proc: info.proc, key: null }
+}
+
+function matchesTarget(t, info) {
+  if (!t || info.proc !== t.proc) return false
+  return !t.key || info.title.toLowerCase().includes(t.key)
+}
+
+// ---------- Guardian logic ----------
+// One function decides what the renderer shows, from the current state.
+function publish() {
+  if (lastAlert && Date.now() - lastAlert.at > ALERT_TTL_MS) lastAlert = null
+
+  let text = null
+  let mood = null
+  let buttons = false
+  if (guard === 'asking') {
+    text = ASK_TEXT
+    buttons = true
+  } else if (transient && guard !== 'paused') {
+    text = transient
+  } else if (guard === 'watching' && lastAlert) {
+    text = lastAlert.text
+    mood = lastAlert.mood
+  }
+
+  if (mainWin && !mainWin.isDestroyed()) {
+    mainWin.webContents.send('cat-guard', { state: guard, text, mood, buttons })
+  }
+}
+
+// A short status message that clears itself
+function say(text, ms) {
+  clearTimeout(sayTimer)
+  transient = text
+  publish()
+  sayTimer = setTimeout(() => {
+    transient = null
+    publish()
+  }, ms)
+}
+
+// The AI step will call this when it spots something. For now, Ctrl+Alt+T fakes one in dev mode.
+// mood: displeased | surprised | angry | sad
+function showAlert(text, mood) {
+  if (guard !== 'watching') return
+  lastAlert = { text, mood, at: Date.now() }
+  publish()
+}
+
+function ask(info) {
+  clearTimeout(sayTimer)
+  clearTimeout(askTimer)
+  transient = null
+  pendingTarget = chooseTarget(info)
+  guard = 'asking'
+  publish()
+  if (ASK_TIMEOUT_MS > 0) {
+    askTimer = setTimeout(decline, ASK_TIMEOUT_MS)
+  }
+}
+
+function decline() {
+  clearTimeout(askTimer)
+  pendingTarget = null
+  guard = 'pet'
+  cooldownUntil = Date.now() + COOLDOWN_MS
+  publish()
+}
+
+// You alt-tabbed away while it was asking: just drop the question, no cooldown
+function cancelAsk() {
+  clearTimeout(askTimer)
+  pendingTarget = null
+  guard = 'pet'
+  publish()
+}
+
+function startWatching() {
+  clearTimeout(askTimer)
+  target = pendingTarget || target
+  pendingTarget = null
+  guard = 'watching'
+  leftAt = 0
+  say("Okay, I'll keep an eye out. Mrow!", 3000)
+}
+
+// Left the chat: hide everything, but remember the target and the last alert
+function pause() {
+  clearTimeout(sayTimer)
+  transient = null
+  guard = 'paused'
+  publish()
+}
+
+// Back in the chat: dot returns, and so does the last alert if it's still fresh
+function resume() {
+  guard = 'watching'
+  leftAt = 0
+  publish()
+}
+
+function stopWatching(message) {
+  clearTimeout(askTimer)
+  target = null
+  pendingTarget = null
+  lastAlert = null
+  guard = 'pet'
+  cooldownUntil = Date.now() + COOLDOWN_MS
+  say(message, 2500)
+}
+
+function onForeground(info) {
+  if (info.pid === process.pid) return // that's our own window, ignore it
+
+  const label = `${info.proc} | ${info.title}`
+  if (is.dev && label !== lastLogged) {
+    console.log('[guardian] front window:', label)
+    lastLogged = label
+  }
+  lastExternal = info
+
+  // Is the window in front the one we care about?
+  const activeTarget = guard === 'asking' ? pendingTarget : target
+  const chat = activeTarget ? matchesTarget(activeTarget, info) : isChatWindow(info)
+
+  const now = Date.now()
+  if (chat) {
+    leftAt = 0
+    if (!chatSince) chatSince = now
+  } else {
+    chatSince = 0
+    if (!leftAt) leftAt = now
+  }
+  const away = !chat && leftAt && now - leftAt >= PAUSE_AFTER_MS
+
+  if (guard === 'watching' && away) return pause()
+  if (guard === 'asking' && away) return cancelAsk()
+  if (guard === 'paused' && chat) return resume()
+  if (guard === 'pet' && chat && now - chatSince >= ASK_AFTER_MS && now >= cooldownUntil) {
+    ask(info)
+  }
+}
+
+function onHotkey() {
+  if (!guardianReady) return
+  if (guard === 'watching') return stopWatching("Okay, I'll stop watching.")
+  if (guard === 'asking') return startWatching() // pressing it again counts as "yes"
+  if (!lastExternal) return
+  if (guard === 'paused') {
+    // you're in a different window and pressed it: forget the old chat, ask about this one
+    target = null
+    lastAlert = null
+  }
+  ask(lastExternal) // always works, ignores the cooldown
+}
+
+function startGuardian() {
+  if (guardianReady) return
+  guardianReady = true
+  fgProc = watchForeground(onForeground)
+}
+
+// ---------- Window ----------
 function createWindow() {
   const mainWindow = new BrowserWindow({
-    x: -3000, // start off-screen, the intro moves it in
+    x: -3000,
     y: -3000,
-    width: 150,
-    height: 180,
+    width: BASE_W,
+    height: BASE_H,
     frame: false,
     transparent: true,
     alwaysOnTop: true,
@@ -133,13 +412,13 @@ function createWindow() {
       sandbox: false
     }
   })
+  mainWin = mainWindow
 
   mainWindow.on('ready-to-show', () => {
     mainWindow.show()
   })
 
-  // Once the page has loaded, throw the cat in, then start wandering
-   mainWindow.webContents.once('did-finish-load', () => {
+  mainWindow.webContents.once('did-finish-load', () => {
     setTimeout(
       () =>
         playIntro(mainWindow, () => {
@@ -171,7 +450,47 @@ app.whenReady().then(() => {
 
   ipcMain.on('ping', () => console.log('pong'))
 
+  // The renderer says "I'm out of the box and in pet mode": now guardian can start
+  ipcMain.on('cat-ready', () => startGuardian())
+
+  // Yes / Not now buttons
+  ipcMain.on('cat-answer', (_e, yes) => {
+    if (guard !== 'asking') return
+    if (yes) startWatching()
+    else decline()
+  })
+
+  // Clicking an alert bubble dismisses it (and it won't come back)
+  ipcMain.on('cat-dismiss', () => {
+    lastAlert = null
+    transient = null
+    publish()
+  })
+
+  // Grow/shrink the window upward so the speech bubble fits (the cat's feet stay put)
+  ipcMain.handle('cat-bubble', (_e, px) => {
+    const win = mainWin
+    if (!win || win.isDestroyed()) return false
+    const next = Math.max(0, Math.min(300, Math.round(Number(px) || 0)))
+    if (next === bubbleExtra) return true
+    const b = win.getBounds()
+    const delta = next - bubbleExtra
+    win.setBounds({ x: b.x, y: b.y - delta, width: BASE_W, height: BASE_H + next })
+    bubbleExtra = next
+    return true
+  })
+
   globalShortcut.register('CommandOrControl+Shift+Q', () => app.quit())
+  if (!globalShortcut.register(HOTKEY, onHotkey)) {
+    console.warn('[guardian] could not register hotkey', HOTKEY)
+  }
+
+  // Dev only: fake a warning so the bubble and the alt-tab behavior can be tested without the AI
+  if (is.dev) {
+    globalShortcut.register('CommandOrControl+Alt+T', () => {
+      showAlert("Hmm, that's a bit odd. You don't have to answer.", 'displeased')
+    })
+  }
 
   createWindow()
 
@@ -182,6 +501,7 @@ app.whenReady().then(() => {
 
 app.on('will-quit', () => {
   globalShortcut.unregisterAll()
+  if (fgProc) fgProc.kill()
 })
 
 app.on('window-all-closed', () => {

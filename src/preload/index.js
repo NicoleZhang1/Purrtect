@@ -6,7 +6,18 @@ const api = {}
 const cat = {
   onBounce: (cb) => ipcRenderer.on('cat-bounce', (_e, strength) => cb(strength)),
   onIntroDone: (cb) => ipcRenderer.once('cat-intro-done', () => cb()),
-  setMood: (mood) => ipcRenderer.send('cat-mood', mood)
+  setMood: (mood) => ipcRenderer.send('cat-mood', mood),
+
+  // Guardian mode
+  ready: () => ipcRenderer.send('cat-ready'),
+  onGuard: (cb) => {
+    const handler = (_e, payload) => cb(payload)
+    ipcRenderer.on('cat-guard', handler)
+    return () => ipcRenderer.removeListener('cat-guard', handler)
+  },
+  answer: (yes) => ipcRenderer.send('cat-answer', yes),
+  dismiss: () => ipcRenderer.send('cat-dismiss'),
+  setBubbleSize: (px) => ipcRenderer.invoke('cat-bubble', px)
 }
 
 if (process.contextIsolated) {
