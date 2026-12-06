@@ -15,5 +15,7 @@ export function cleanTitle(title) {
 // Using only this part means switching channels inside Discord does not count as leaving it.
 // Returns '' when the title is empty.
 export function tabKey(title) {
-  return cleanTitle(title).split(/ \| | - /)[0].trim()
+  return cleanTitle(title)
+    .split(/ \| | - /)[0]
+    .trim()
 }

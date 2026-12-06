@@ -53,7 +53,7 @@ Quick test tip: in dev mode, **Ctrl+Alt+T** fakes a warning bubble, so the alert
 - [ ] Triple-click in a browser on a Discord tab watches only that tab: switching to another tab hides the dot and pauses; returning restores it
 - [ ] Switching channels inside Discord (the tab title changes) does NOT pause watching
 - [ ] Triple-click on a browser tab with no readable title shows "I can't tell which tab that is" and does not start
-- [ ] The textbox is shown while watching or paused (paused = after switching away from the watched app); triple-clicking to stop hides it, along with any open `/flags` panel
+- [ ] The textbox is shown only while watching. Switching to another tab hides it (and any open `/flags` panel), and switching back to the watched tab shows it again. Triple-clicking to stop also hides it.
 - [ ] Alt-tabbing away hides the dot and the alert bubble
 - [ ] Returning to Discord restores the dot and the last alert
 - [ ] Clicking an alert bubble dismisses it

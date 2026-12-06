@@ -15,7 +15,10 @@ import { cleanTitle, tabKey } from './windowTitle.js'
 const DOT_STRIP = 14
 const TEXTBOX_STRIP = 34 // height for the AI textbox row
 const BASE_W = 190
-const BASE_H = 180 + DOT_STRIP + TEXTBOX_STRIP
+// The window is always tall enough for a speech bubble. Resizing a transparent window
+// while it's on screen makes it flicker, so the bubble never resizes it.
+const BUBBLE_SPACE = 96 // matches the bubble height the renderer asks for
+const BASE_H = 180 + DOT_STRIP + TEXTBOX_STRIP + BUBBLE_SPACE
 
 // ---------- Guardian tuning ----------
 const ASK_AFTER_MS = 1200 // chat window must be in front this long before the cat asks
@@ -28,7 +31,6 @@ const HINT_TEXT = 'Triple-click me to watch a chat, or open Discord and I will a
 const HINT_MS = 12000 // how long the how-to-start hint stays up after the cat leaves the box
 
 let mainWin = null
-let bubbleExtra = 0 // how many px the window has grown upward for the speech bubble
 
 // ---------- Guardian state ----------
 // 'pet'      = normal desktop pet
@@ -58,7 +60,9 @@ function playIntro(win, onDone) {
 
   const startX = fromLeft ? wa.x - w : wa.x + wa.width
   const startY = wa.y + 20
-  const ground = wa.y + wa.height - h
+  // The window has a transparent strip under the cat (dot + textbox). Land the window low by the
+  // textbox strip so the cat's feet still touch the bottom of the screen, as they did before.
+  const ground = wa.y + wa.height - h + TEXTBOX_STRIP
   const targetX = fromLeft ? wa.x + wa.width - w - 40 : wa.x + 40
 
   const G = 2200
@@ -314,6 +318,16 @@ function cancelAsk() {
   publish()
 }
 
+// The textbox and dot sit in the bottom strip of the window. If the window hangs below the
+// screen's work area (the cat was landed low), move it up so they can be seen.
+function liftIntoView() {
+  if (!mainWin || mainWin.isDestroyed()) return
+  const b = mainWin.getBounds()
+  const wa = screen.getDisplayMatching(b).workArea
+  const overflow = b.y + b.height - (wa.y + wa.height)
+  if (overflow > 0) mainWin.setBounds({ ...b, y: b.y - overflow })
+}
+
 function startWatching() {
   clearTimeout(askTimer)
   target = pendingTarget || target
@@ -322,6 +336,7 @@ function startWatching() {
   leftAt = 0
   // Start screenshot capture for chat analysis
   startCapture(target, onChatAnalysis)
+  liftIntoView()
   say("Okay, I'll keep an eye out. Mrow!", 3000)
 }
 
@@ -339,6 +354,7 @@ function resume() {
   guard = 'watching'
   leftAt = 0
   startCapture(target, onChatAnalysis)
+  liftIntoView()
   publish()
 }
 
@@ -416,6 +432,7 @@ function startManual() {
   if (BROWSERS.has(info.proc) && !tabKey(info.title)) {
     return say("I can't tell which tab that is. Try again on the tab.", 4000)
   }
+  if (is.dev) console.log('[guardian] triple-click watches:', info.proc, '|', info.title)
   clearTimeout(askTimer)
   pendingTarget = manualTarget(info)
   startWatching()
@@ -428,6 +445,39 @@ function startGuardian() {
 }
 
 // ---------- Window ----------
+// The only right-click menu: Quit. Built from scratch, so Windows' default window items
+// (Minimize, Maximize, ...) never appear.
+let menuOpen = false // one right-click can fire both the native and the page handler
+function showQuitMenu() {
+  if (!mainWin || mainWin.isDestroyed() || menuOpen) return
+  menuOpen = true
+  const cur = screen.getCursorScreenPoint()
+  const bounds = mainWin.getBounds()
+  mainWin.focus()
+  Menu.buildFromTemplate([{ label: 'Quit Purrtect', click: () => app.quit() }]).popup({
+    window: mainWin,
+    x: Math.round(cur.x - bounds.x),
+    y: Math.round(cur.y - bounds.y),
+    callback: () => (menuOpen = false)
+  })
+}
+
+// Restart: open a fresh window first (so Windows doesn't see zero windows and quit), then close
+// the old one. The new window plays the startup intro again, like a normal launch.
+function restartCat() {
+  const old = mainWin
+  clearTimeout(askTimer)
+  clearTimeout(sayTimer)
+  stopCapture()
+  guard = 'pet'
+  target = null
+  pendingTarget = null
+  lastAlert = null
+  transient = null
+  createWindow()
+  if (old && !old.isDestroyed()) old.destroy()
+}
+
 function createWindow() {
   const mainWindow = new BrowserWindow({
     x: -3000,
@@ -448,6 +498,13 @@ function createWindow() {
     }
   })
   mainWin = mainWindow
+
+  // Windows shows its system window menu (Restore, Move, Size, Minimize, Maximize, Close)
+  // when you right-click the drag region. Replace it with our Quit-only menu.
+  mainWindow.on('system-context-menu', (event) => {
+    event.preventDefault()
+    setTimeout(showQuitMenu, 0) // open after the native menu is cancelled, or Windows drops it
+  })
 
   mainWindow.on('ready-to-show', () => {
     mainWindow.show()
@@ -492,13 +549,21 @@ app.whenReady().then(() => {
     if (guard === 'pet') say(HINT_TEXT, HINT_MS)
   })
 
-  // Right-click on the cat: native menu (a DOM menu would be clipped by the 190px window)
-  ipcMain.on('cat-context-menu', () => {
+  // Dragging the cat: the page reports mouse movement, we move the window.
+  // (A CSS drag region would swallow clicks, which breaks triple-click.)
+  ipcMain.on('cat-drag', (_e, dx, dy) => {
     if (!mainWin || mainWin.isDestroyed()) return
-    Menu.buildFromTemplate([{ label: 'Quit Purrtect', click: () => app.quit() }]).popup({
-      window: mainWin
+    const b = mainWin.getBounds()
+    mainWin.setBounds({
+      x: b.x + Math.round(Number(dx) || 0),
+      y: b.y + Math.round(Number(dy) || 0),
+      width: b.width,
+      height: b.height
     })
   })
+
+  // Right-click on the cat: our one-item menu (a DOM menu would be clipped by the 190px window)
+  ipcMain.on('cat-context-menu', () => showQuitMenu())
 
   // Yes / Not now buttons
   ipcMain.on('cat-answer', (_e, yes) => {
@@ -514,18 +579,8 @@ app.whenReady().then(() => {
     publish()
   })
 
-  // Grow/shrink the window upward so the speech bubble fits (the cat's feet stay put)
-  ipcMain.handle('cat-bubble', (_e, px) => {
-    const win = mainWin
-    if (!win || win.isDestroyed()) return false
-    const next = Math.max(0, Math.min(300, Math.round(Number(px) || 0)))
-    if (next === bubbleExtra) return true
-    const b = win.getBounds()
-    const delta = next - bubbleExtra
-    win.setBounds({ x: b.x, y: b.y - delta, width: BASE_W, height: BASE_H + next })
-    bubbleExtra = next
-    return true
-  })
+  // Speech bubble: the window already has room for it (see BUBBLE_SPACE), so nothing moves
+  ipcMain.handle('cat-bubble', () => true)
 
   // Triple-click on cat toggles Guardian Mode for the window in front of it
   ipcMain.on('cat-toggle-guardian', () => {
@@ -571,6 +626,10 @@ app.whenReady().then(() => {
   ipcMain.handle('flags-get', () => getFlags())
   ipcMain.on('flags-delete', (_e, appName, contact) => deleteFlag(appName, contact))
   ipcMain.on('flags-clear', (_e, appName, contact) => clearFlag(appName, contact))
+
+  // Restart hotkey: rebuilds the cat's window and state if it glitches or gets lost.
+  // Always on (not dev-only). Ctrl+Alt+Shift+R.
+  globalShortcut.register('CommandOrControl+Alt+Shift+R', restartCat)
 
   // Dev only: fake a warning so the bubble and the alt-tab behavior can be tested without the AI
   if (is.dev) {

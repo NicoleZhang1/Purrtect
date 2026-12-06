@@ -28,6 +28,49 @@ const MOCK_RESPONSES = {
 
 let mockCallCount = 0
 
+// Gemini: the key is read from GEMINI_API_KEY, either in the environment or in the project's
+// git-ignored .env file (dev only). It never comes from code or the renderer.
+const fs = require('fs')
+const path = require('path')
+function loadDotEnv() {
+  try {
+    const text = fs.readFileSync(path.join(process.cwd(), '.env'), 'utf8')
+    for (const line of text.split(/\r?\n/)) {
+      const m = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*?)\s*$/)
+      if (m && !process.env[m[1]]) process.env[m[1]] = m[2].replace(/^["']|["']$/g, '')
+    }
+  } catch {
+    // no .env file: the mock is used
+  }
+}
+loadDotEnv()
+
+// Lite model: answers in about a second. gemini-3.8-flash was overloaded and hit a 20-per-day free quota.
+const GEMINI_MODEL = 'gemini-3.5-flash-lite'
+const GEMINI_URL = (key) =>
+  `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${key}`
+
+const CHAT_PROMPT =
+  'You are a calm safety helper for a child looking at a chat window. Look at the screenshot and reply ONLY with JSON: ' +
+  '{"risk":"none"|"caution"|"danger","reason":"short label","message":"one calm sentence for the child"}. ' +
+  'Use "danger" for requests for photos, secrets, meeting in person, or pressure to keep things hidden. ' +
+  'Use "caution" for odd or pushy requests. Otherwise "none".'
+
+// json: ask for JSON output (analysis). Otherwise plain text with a short output cap (textbox replies)
+async function callGemini(parts, { json = true, maxTokens = 80 } = {}) {
+  const key = process.env.GEMINI_API_KEY
+  const base = json ? { responseMimeType: 'application/json' } : { maxOutputTokens: maxTokens }
+  const res = await fetch(GEMINI_URL(key), {
+    method: 'POST',
+    signal: AbortSignal.timeout(20000),
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ contents: [{ parts }], generationConfig: base })
+  })
+  if (!res.ok) throw new Error(`Gemini HTTP ${res.status}`)
+  const data = await res.json()
+  return data.candidates?.[0]?.content?.parts?.[0]?.text ?? ''
+}
+
 function getMockChatAnalysis() {
   const idx = mockCallCount % MOCK_RESPONSES.chatAnalysis.length
   mockCallCount++
@@ -87,9 +130,27 @@ class AIAdapter {
       return { risk: 'none', reason: rateCheck.reason, message: rateCheck.reason, mood: 'idle' }
     }
 
-    // Real provider implementation would go here; for now both modes use the mock.
     this._recordCall()
     let result = getMockChatAnalysis()
+    if (process.env.GEMINI_API_KEY) {
+      try {
+        const context = flagContext ? ` Earlier flag: ${flagContext}.` : ''
+        const text = await callGemini([
+          { text: CHAT_PROMPT + context },
+          { inline_data: { mime_type: 'image/png', data: _imageBase64 } }
+        ])
+        const parsed = JSON.parse(text)
+        if (['none', 'caution', 'danger'].includes(parsed.risk)) {
+          result = {
+            risk: parsed.risk,
+            reason: String(parsed.reason || ''),
+            message: String(parsed.message || '')
+          }
+        }
+      } catch (err) {
+        console.error('[ai] Gemini analysis failed, using mock:', err.message)
+      }
+    }
     // Repeat offender: a prior flag exists, so a caution becomes danger (same rule the real prompt asks for)
     if (flagContext && result.risk === 'caution') {
       result = { ...MOCK_RESPONSES.chatAnalysis[2] }
@@ -105,13 +166,22 @@ class AIAdapter {
       return rateCheck.reason
     }
 
-    if (this.mode === 'mock') {
-      this._recordCall()
-      return getMockUserPrompt()
-    }
-
-    // Real provider implementation would go here
     this._recordCall()
+    if (process.env.GEMINI_API_KEY) {
+      try {
+        const reply = await callGemini(
+          [
+            {
+              text: `Reply in plain text, one or two short sentences, under 20 words, no JSON, no quotes, no markdown. You are a calm helper for a child. Question: ${_text}`
+            }
+          ],
+          { json: false, maxTokens: 200 }
+        )
+        if (reply.trim()) return reply.trim()
+      } catch (err) {
+        console.error('[ai] Gemini reply failed, using mock:', err.message)
+      }
+    }
     return getMockUserPrompt()
   }
 

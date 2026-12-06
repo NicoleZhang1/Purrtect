@@ -20,6 +20,7 @@ const cat = {
   setBubbleSize: (px) => ipcRenderer.invoke('cat-bubble', px),
   toggleGuardian: () => ipcRenderer.send('cat-toggle-guardian'),
   showMenu: () => ipcRenderer.send('cat-context-menu'),
+  dragBy: (dx, dy) => ipcRenderer.send('cat-drag', dx, dy),
 
   // AI features
   ask: (text) => ipcRenderer.invoke('cat-ask', text),

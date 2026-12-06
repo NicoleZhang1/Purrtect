@@ -61,7 +61,6 @@ body,
 }
 
 .cat {
-  -webkit-app-region: drag;
   position: relative;
   flex: 0 0 auto;
   width: 100%;
@@ -280,4 +279,20 @@ body,
   50% {
     opacity: 0.6;
   }
+}
+
+/* No text selection or native drag-and-drop: they start a "not allowed" drag that blocks
+   moving the cat. The textbox stays selectable so typing and editing still work. */
+html,
+body,
+#root {
+  user-select: none;
+  -webkit-user-drag: none;
+}
+img,
+.sprite {
+  -webkit-user-drag: none;
+}
+.ai-textbox {
+  user-select: text;
 }

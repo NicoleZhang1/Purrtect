@@ -11,7 +11,7 @@ Purrtect is a desktop pet. Its optional Guardian mode can watch a chat window an
   - the user **triple-clicks** the cat, which watches the window in front of it right away; or
   - **Discord** is in front and the user clicks **Yes** on the cat's question. **Not now** or no answer means no watching.
 - **Nothing is captured outside guardian mode.** Screen capture starts only while watching and stops when watching stops or pauses.
-- **A green dot is shown whenever the cat is watching.** Switching away from the watched app or tab hides the dot and any alert while the app is paused.
+- **A green dot is shown whenever the cat is watching.** Switching away from the watched app or tab hides the dot, any alert and the textbox while the app is paused.
 - **Screenshots are not saved.** A window thumbnail is captured in memory, turned into base64 for the AI call, then dropped. Nothing is written to disk and nothing is logged.
 - **No conversation transcripts are stored.**
 

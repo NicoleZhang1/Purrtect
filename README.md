@@ -35,6 +35,7 @@ Use only the mock mode for now. Real provider keys must never be placed in rende
 - **Ask the cat:** while Guardian mode is on, type in the textbox under the cat and press Enter (Shift+Enter for a new line). The textbox is hidden when Guardian mode is off.
 - **See remembered contacts:** while Guardian mode is on, type `/flags` in the textbox. You can delete an entry or mark a contact as fine.
 - **Quit:** right-click the cat and choose **Quit Purrtect**.
+- **Restart the cat:** press **Ctrl+Alt+Shift+R** if it glitches or gets lost. It rebuilds the window and plays the startup intro again.
 - **Dev test:** in `npm run dev`, Ctrl+Alt+T shows a fake warning.
 
 ## Build
