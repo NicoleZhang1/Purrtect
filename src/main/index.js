@@ -4,6 +4,7 @@ import { spawn } from 'child_process'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
 import { aiAdapter } from './ai.js'
+import { startCapture, stopCapture } from './screenshot.js'
 
 // Window size constants.
 // DOT_STRIP: transparent strip under the cat for the green dot.
@@ -319,25 +320,30 @@ function startWatching() {
   pendingTarget = null
   guard = 'watching'
   leftAt = 0
+  // Start screenshot capture for chat analysis
+  startCapture(target, onChatAnalysis)
   say("Okay, I'll keep an eye out. Mrow!", 3000)
 }
 
-// Left the chat: hide everything, but remember the target and the last alert
+// Left the chat: pause capture, hide everything, remember target and last alert
 function pause() {
+  stopCapture()
   clearTimeout(sayTimer)
   transient = null
   guard = 'paused'
   publish()
 }
 
-// Back in the chat: dot returns, and so does the last alert if it's still fresh
+// Back in the chat: resume capture, restore dot and last alert
 function resume() {
   guard = 'watching'
   leftAt = 0
+  startCapture(target, onChatAnalysis)
   publish()
 }
 
 function stopWatching(message) {
+  stopCapture()
   clearTimeout(askTimer)
   target = null
   pendingTarget = null
@@ -345,6 +351,19 @@ function stopWatching(message) {
   guard = 'pet'
   cooldownUntil = Date.now() + COOLDOWN_MS
   say(message, 2500)
+}
+
+// Called by screenshot.js when a settled change is detected
+async function onChatAnalysis(imageBase64) {
+  if (guard !== 'watching') return
+  try {
+    const result = await aiAdapter.analyzeChatScreenshot(imageBase64)
+    if (result.risk !== 'none' && result.message) {
+      showAlert(result.message, result.mood || 'displeased')
+    }
+  } catch (err) {
+    console.error('[guardian] analysis error:', err.message)
+  }
 }
 
 function onForeground(info) {
