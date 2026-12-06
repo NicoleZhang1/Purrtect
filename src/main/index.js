@@ -11,7 +11,6 @@ const BASE_W = 190
 const BASE_H = 180 + DOT_STRIP
 
 // ---------- Guardian tuning ----------
-const HOTKEY = 'CommandOrControl+Shift+P'
 const ASK_AFTER_MS = 1200 // chat window must be in front this long before the cat asks
 const ASK_TIMEOUT_MS = 0 // no timeout - wait for user answer
 const COOLDOWN_MS = 30 * 60 * 1000 // after "not now" or a manual stop, no auto-prompts for this long
@@ -59,7 +58,11 @@ function playIntro(win, onDone) {
 
   const build = (vx0) => {
     const pts = []
-    let x = startX, y = startY, vx = vx0, vy = VY0, bounces = 0
+    let x = startX,
+      y = startY,
+      vx = vx0,
+      vy = VY0,
+      bounces = 0
     for (let n = 0; n < 120 * 15; n++) {
       vy += G * DT
       x += vx * DT
@@ -126,9 +129,7 @@ function startWandering(win) {
 
     const zone = width * 0.35 - w
     const px =
-      Math.random() < 0.5
-        ? x + Math.random() * zone
-        : x + width * 0.65 + Math.random() * zone
+      Math.random() < 0.5 ? x + Math.random() * zone : x + width * 0.65 + Math.random() * zone
     const py = y + height - h - Math.random() * 120
 
     win.setBounds({ x: Math.round(px), y: Math.round(py), width: w, height: h })
@@ -198,7 +199,8 @@ function watchForeground(onChange) {
       const line = buf.slice(0, i).trim()
       buf = buf.slice(i + 1)
       const [pid, proc, ...rest] = line.split('|')
-      if (pid) onChange({ pid: Number(pid), proc: (proc || '').toLowerCase(), title: rest.join('|') })
+      if (pid)
+        onChange({ pid: Number(pid), proc: (proc || '').toLowerCase(), title: rest.join('|') })
     }
   })
   ps.on('error', (e) => console.error('[guardian] window watcher failed:', e.message))
@@ -373,19 +375,6 @@ function onForeground(info) {
   }
 }
 
-function onHotkey() {
-  if (!guardianReady) return
-  if (guard === 'watching') return stopWatching("Okay, I'll stop watching.")
-  if (guard === 'asking') return startWatching() // pressing it again counts as "yes"
-  if (!lastExternal) return
-  if (guard === 'paused') {
-    // you're in a different window and pressed it: forget the old chat, ask about this one
-    target = null
-    lastAlert = null
-  }
-  ask(lastExternal) // always works, ignores the cooldown
-}
-
 function startGuardian() {
   if (guardianReady) return
   guardianReady = true
@@ -480,10 +469,21 @@ app.whenReady().then(() => {
     return true
   })
 
-  globalShortcut.register('CommandOrControl+Shift+Q', () => app.quit())
-  if (!globalShortcut.register(HOTKEY, onHotkey)) {
-    console.warn('[guardian] could not register hotkey', HOTKEY)
-  }
+  // Triple-click on cat toggles Guardian Mode
+  ipcMain.on('cat-toggle-guardian', () => {
+    if (!guardianReady) return
+    if (guard === 'watching') {
+      stopWatching("Okay, I'll stop watching.")
+    } else if (guard === 'asking') {
+      startWatching()
+    } else if (guard === 'paused') {
+      target = null
+      lastAlert = null
+      ask(lastExternal)
+    } else if (lastExternal) {
+      ask(lastExternal)
+    }
+  })
 
   // Dev only: fake a warning so the bubble and the alt-tab behavior can be tested without the AI
   if (is.dev) {

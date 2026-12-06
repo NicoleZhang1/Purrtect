@@ -17,7 +17,8 @@ const cat = {
   },
   answer: (yes) => ipcRenderer.send('cat-answer', yes),
   dismiss: () => ipcRenderer.send('cat-dismiss'),
-  setBubbleSize: (px) => ipcRenderer.invoke('cat-bubble', px)
+  setBubbleSize: (px) => ipcRenderer.invoke('cat-bubble', px),
+  toggleGuardian: () => ipcRenderer.send('cat-toggle-guardian')
 }
 
 if (process.contextIsolated) {
