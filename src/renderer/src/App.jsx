@@ -4,6 +4,7 @@ import '@fontsource/pixelify-sans/400.css'
 import '@fontsource/pixelify-sans/600.css'
 import { moods } from './moods'
 import AiTextbox from './components/AiTextbox'
+import FlagsPanel from './components/FlagsPanel'
 
 const FRAME_W = 32 // width of one frame in your sprite sheets
 const CAT_W = 150
@@ -241,6 +242,8 @@ export default function App() {
   // AI textbox state
   const [aiReply, setAiReply] = useState(null)
   const [aiLoading, setAiLoading] = useState(false)
+  // Flags panel state
+  const [showFlags, setShowFlags] = useState(false)
 
   // Triple-click detection for Guardian Mode toggle
   const clickCountRef = useRef(0)
@@ -263,6 +266,11 @@ export default function App() {
   }
 
   const handleAsk = async (text) => {
+    // "/flags" opens the "What I remember" panel instead of asking the AI
+    if (text.toLowerCase() === '/flags') {
+      setShowFlags(true)
+      return
+    }
     setAiLoading(true)
     try {
       const reply = await window.cat?.ask(text)
@@ -292,6 +300,11 @@ export default function App() {
       window.cat?.onGuard((g) => {
         guardRef.current = g
         setGuard(g)
+        // Guardian turned off: close the contact panel and drop any textbox reply
+        if (g.state !== 'watching' && g.state !== 'paused') {
+          setShowFlags(false)
+          setAiReply(null)
+        }
       }),
     []
   )
@@ -391,6 +404,9 @@ export default function App() {
 
   const dismissable = guard.text && !guard.buttons && guard.mood
 
+  // The textbox and the contact panel exist only while guardian mode is on (watching or paused)
+  const guardianOn = guard.state === 'watching' || guard.state === 'paused'
+
   return (
     <div className="wrap" ref={wrapRef}>
       <div className="cat" style={{ width: CAT_W }}>
@@ -404,6 +420,10 @@ export default function App() {
             WebkitAppRegion: 'no-drag'
           }}
           onClick={handleCatClick}
+          onContextMenu={(e) => {
+            e.preventDefault()
+            window.cat?.showMenu()
+          }}
         />
         {ready && (
           <Sprite
@@ -450,16 +470,20 @@ export default function App() {
         )}
       </div>
 
-      {/* AI Textbox area - sits between cat and dot strip */}
-      <div className="ai-textbox-area">
-        <AiTextbox
-          onSend={handleAsk}
-          disabled={aiLoading}
-          placeholder={aiLoading ? 'Thinking...' : 'Ask the cat...'}
-        />
-      </div>
+      {/* AI Textbox area - sits between cat and dot strip. Only while guardian mode is on. */}
+      {guardianOn && (
+        <div className="ai-textbox-area">
+          <AiTextbox
+            onSend={handleAsk}
+            disabled={aiLoading}
+            placeholder={aiLoading ? 'Thinking...' : 'Ask the cat...'}
+          />
+        </div>
+      )}
 
       {guard.state === 'watching' && <div className="dot" style={{ left: headPx }} />}
+
+      {showFlags && <FlagsPanel onClose={() => setShowFlags(false)} />}
     </div>
   )
 }

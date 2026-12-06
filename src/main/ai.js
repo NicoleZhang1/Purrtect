@@ -79,23 +79,21 @@ class AIAdapter {
   }
 
   // Analyze chat screenshot (for Guardian Mode)
-  // imageBase64: base64-encoded PNG; real providers will use this
-  async analyzeChatScreenshot(_imageBase64) {
+  // imageBase64: base64-encoded PNG; flagContext: prior flag summary string (may be empty)
+  // Real providers will use both; mock ignores them and returns canned responses
+  async analyzeChatScreenshot(_imageBase64, flagContext) {
     const rateCheck = this._checkRateLimit()
     if (!rateCheck.allowed) {
       return { risk: 'none', reason: rateCheck.reason, message: rateCheck.reason, mood: 'idle' }
     }
 
-    if (this.mode === 'mock') {
-      this._recordCall()
-      const result = getMockChatAnalysis()
-      return { ...result, mood: this._riskToMood(result.risk) }
-    }
-
-    // Real provider implementation would go here
-    // For now, fall back to mock
+    // Real provider implementation would go here; for now both modes use the mock.
     this._recordCall()
-    const result = getMockChatAnalysis()
+    let result = getMockChatAnalysis()
+    // Repeat offender: a prior flag exists, so a caution becomes danger (same rule the real prompt asks for)
+    if (flagContext && result.risk === 'caution') {
+      result = { ...MOCK_RESPONSES.chatAnalysis[2] }
+    }
     return { ...result, mood: this._riskToMood(result.risk) }
   }
 

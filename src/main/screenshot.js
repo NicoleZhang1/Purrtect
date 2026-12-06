@@ -4,6 +4,7 @@
 // Screenshots are NEVER saved to disk or logged.
 
 import { desktopCapturer } from 'electron'
+import { cleanTitle } from './windowTitle.js'
 
 // ---------- Tuning constants ----------
 const POLL_MS = 2000 // how often to grab a low-res thumbnail
@@ -40,7 +41,7 @@ async function getSource(target) {
       const keyword = target.key || target.proc
       if (keyword) {
         const match = sources.find(
-          (s) => s.name && s.name.toLowerCase().includes(keyword.toLowerCase())
+          (s) => s.name && cleanTitle(s.name).includes(cleanTitle(keyword))
         )
         if (match) return match
       }
@@ -67,7 +68,7 @@ async function getThumbnail(target) {
       const keyword = target.key || target.proc
       if (keyword) {
         const match = sources.find(
-          (s) => s.name && s.name.toLowerCase().includes(keyword.toLowerCase())
+          (s) => s.name && cleanTitle(s.name).includes(cleanTitle(keyword))
         )
         if (match) return match.thumbnail
       }

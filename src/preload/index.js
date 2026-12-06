@@ -19,11 +19,17 @@ const cat = {
   dismiss: () => ipcRenderer.send('cat-dismiss'),
   setBubbleSize: (px) => ipcRenderer.invoke('cat-bubble', px),
   toggleGuardian: () => ipcRenderer.send('cat-toggle-guardian'),
+  showMenu: () => ipcRenderer.send('cat-context-menu'),
 
   // AI features
   ask: (text) => ipcRenderer.invoke('cat-ask', text),
   analyzeChat: (imageBase64, context) =>
-    ipcRenderer.invoke('cat-analyze-chat', imageBase64, context)
+    ipcRenderer.invoke('cat-analyze-chat', imageBase64, context),
+
+  // Contact flags panel
+  getFlags: () => ipcRenderer.invoke('flags-get'),
+  deleteFlag: (appName, contact) => ipcRenderer.send('flags-delete', appName, contact),
+  clearFlag: (appName, contact) => ipcRenderer.send('flags-clear', appName, contact)
 }
 
 if (process.contextIsolated) {

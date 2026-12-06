@@ -1,10 +1,12 @@
-import { app, shell, BrowserWindow, ipcMain, globalShortcut, screen } from 'electron'
+import { app, shell, BrowserWindow, ipcMain, globalShortcut, screen, Menu } from 'electron'
 import { join } from 'path'
 import { spawn } from 'child_process'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
 import { aiAdapter } from './ai.js'
 import { startCapture, stopCapture } from './screenshot.js'
+import { getFlags, deleteFlag, clearFlag, addFlag, getFlagContext } from './flags.js'
+import { cleanTitle, tabKey } from './windowTitle.js'
 
 // Window size constants.
 // DOT_STRIP: transparent strip under the cat for the green dot.
@@ -22,6 +24,8 @@ const COOLDOWN_MS = 30 * 60 * 1000 // after "not now" or a manual stop, no auto-
 const PAUSE_AFTER_MS = 1000 // away from the chat this long = watching pauses
 const ALERT_TTL_MS = 10 * 60 * 1000 // a saved alert only comes back if it's this fresh
 const ASK_TEXT = 'Want me to keep an eye on this chat?'
+const HINT_TEXT = 'Triple-click me to watch a chat, or open Discord and I will ask.'
+const HINT_MS = 12000 // how long the how-to-start hint stays up after the cat leaves the box
 
 let mainWin = null
 let bubbleExtra = 0 // how many px the window has grown upward for the speech bubble
@@ -212,36 +216,32 @@ function watchForeground(onChange) {
   return ps
 }
 
-// Which windows count as a chat? Add more to these lists any time.
+// Guardian starts by itself only for Discord (it asks first). Triple-click works for any window.
 const CHAT_PROCS = new Set(['discord'])
 const BROWSERS = new Set(['chrome', 'msedge', 'firefox', 'brave', 'opera', 'vivaldi'])
-const CHAT_TITLES = ['discord', 'whatsapp', 'messenger', 'instagram', 'telegram', 'snapchat']
 
-function isChatWindow({ proc, title }) {
-  if (CHAT_PROCS.has(proc)) return true
-  if (BROWSERS.has(proc)) {
-    const t = title.toLowerCase()
-    return CHAT_TITLES.some((k) => t.includes(k))
-  }
-  return false
+function isChatWindow({ proc }) {
+  return CHAT_PROCS.has(proc)
 }
 
-// What exactly do we follow once the user says yes?
-//  - a desktop app (Discord): the whole program
-//  - a known chat site in a browser: that site's name in the tab title, so switching tabs pauses
-//  - any other window: the whole program
-function chooseTarget(info) {
+// Auto-detected (Discord): the whole program
+function autoTarget(info) {
+  return { proc: info.proc, key: null }
+}
+
+// Triple-click: exactly what is in front right now.
+//  - a browser: the current tab (its leading name, e.g. "discord"), so switching tabs pauses
+//  - any other app: the whole program
+function manualTarget(info) {
   if (BROWSERS.has(info.proc)) {
-    const t = info.title.toLowerCase()
-    const key = CHAT_TITLES.find((k) => t.includes(k))
-    return { proc: info.proc, key: key || null }
+    return { proc: info.proc, key: tabKey(info.title) || null }
   }
   return { proc: info.proc, key: null }
 }
 
 function matchesTarget(t, info) {
   if (!t || info.proc !== t.proc) return false
-  return !t.key || info.title.toLowerCase().includes(t.key)
+  return !t.key || cleanTitle(info.title).includes(t.key)
 }
 
 // ---------- Guardian logic ----------
@@ -290,7 +290,7 @@ function ask(info) {
   clearTimeout(sayTimer)
   clearTimeout(askTimer)
   transient = null
-  pendingTarget = chooseTarget(info)
+  pendingTarget = autoTarget(info)
   guard = 'asking'
   publish()
   if (ASK_TIMEOUT_MS > 0) {
@@ -357,9 +357,18 @@ function stopWatching(message) {
 async function onChatAnalysis(imageBase64) {
   if (guard !== 'watching') return
   try {
-    const result = await aiAdapter.analyzeChatScreenshot(imageBase64)
+    // Use window title as a proxy for the contact — imperfect but accepted for v1
+    const contactKey = lastExternal?.title || ''
+    const appName = target?.proc || ''
+    const flagCtx = getFlagContext(appName, contactKey)
+
+    const result = await aiAdapter.analyzeChatScreenshot(imageBase64, flagCtx)
     if (result.risk !== 'none' && result.message) {
       showAlert(result.message, result.mood || 'displeased')
+      // Record the flag so repeat offenders are escalated
+      if (contactKey) {
+        addFlag({ app: appName, contact: contactKey, level: result.risk, reason: result.reason })
+      }
     }
   } catch (err) {
     console.error('[guardian] analysis error:', err.message)
@@ -396,6 +405,20 @@ function onForeground(info) {
   if (guard === 'pet' && chat && now - chatSince >= ASK_AFTER_MS && now >= cooldownUntil) {
     ask(info)
   }
+}
+
+// Triple-click while not watching: watch the window that was in front before the click
+function startManual() {
+  const info = lastExternal
+  if (!info) {
+    return say('Switch to the window you want me to watch, then triple-click me.', 4000)
+  }
+  if (BROWSERS.has(info.proc) && !tabKey(info.title)) {
+    return say("I can't tell which tab that is. Try again on the tab.", 4000)
+  }
+  clearTimeout(askTimer)
+  pendingTarget = manualTarget(info)
+  startWatching()
 }
 
 function startGuardian() {
@@ -462,8 +485,20 @@ app.whenReady().then(() => {
 
   ipcMain.on('ping', () => console.log('pong'))
 
-  // The renderer says "I'm out of the box and in pet mode": now guardian can start
-  ipcMain.on('cat-ready', () => startGuardian())
+  // The renderer says "I'm out of the box and in pet mode": now guardian can start.
+  // Tell the user how to start it (one sentence, shown in the bubble for a while).
+  ipcMain.on('cat-ready', () => {
+    startGuardian()
+    if (guard === 'pet') say(HINT_TEXT, HINT_MS)
+  })
+
+  // Right-click on the cat: native menu (a DOM menu would be clipped by the 190px window)
+  ipcMain.on('cat-context-menu', () => {
+    if (!mainWin || mainWin.isDestroyed()) return
+    Menu.buildFromTemplate([{ label: 'Quit Purrtect', click: () => app.quit() }]).popup({
+      window: mainWin
+    })
+  })
 
   // Yes / Not now buttons
   ipcMain.on('cat-answer', (_e, yes) => {
@@ -492,19 +527,13 @@ app.whenReady().then(() => {
     return true
   })
 
-  // Triple-click on cat toggles Guardian Mode
+  // Triple-click on cat toggles Guardian Mode for the window in front of it
   ipcMain.on('cat-toggle-guardian', () => {
     if (!guardianReady) return
-    if (guard === 'watching') {
+    if (guard === 'watching' || guard === 'paused') {
       stopWatching("Okay, I'll stop watching.")
-    } else if (guard === 'asking') {
-      startWatching()
-    } else if (guard === 'paused') {
-      target = null
-      lastAlert = null
-      ask(lastExternal)
-    } else if (lastExternal) {
-      ask(lastExternal)
+    } else {
+      startManual()
     }
   })
 
@@ -537,6 +566,11 @@ app.whenReady().then(() => {
       }
     }
   })
+
+  // Contact flags panel
+  ipcMain.handle('flags-get', () => getFlags())
+  ipcMain.on('flags-delete', (_e, appName, contact) => deleteFlag(appName, contact))
+  ipcMain.on('flags-clear', (_e, appName, contact) => clearFlag(appName, contact))
 
   // Dev only: fake a warning so the bubble and the alt-tab behavior can be tested without the AI
   if (is.dev) {

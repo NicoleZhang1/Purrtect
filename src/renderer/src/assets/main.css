@@ -152,6 +152,116 @@ body,
   background: #e2e2e2;
 }
 
+/* ---- Memory button (flags panel toggle) in the dot strip ---- */
+.memory-btn {
+  -webkit-app-region: no-drag;
+  position: absolute;
+  bottom: 1px;
+  right: 4px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #c4b5fd;
+  border: 2px solid #2b2b2b;
+  cursor: pointer;
+  padding: 0;
+  font-size: 7px;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #2b2b2b;
+  pointer-events: auto;
+}
+.memory-btn:hover {
+  background: #a78bfa;
+}
+
+/* ---- Flags panel overlay ---- */
+.flags-panel {
+  -webkit-app-region: no-drag;
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  max-height: 85%;
+  background: #fff;
+  border: 2px solid #2b2b2b;
+  border-radius: 10px 10px 0 0;
+  font-family: var(--pixel);
+  font-size: 8px;
+  color: #2b2b2b;
+  overflow-y: auto;
+  z-index: 20;
+  box-sizing: border-box;
+}
+.flags-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 4px 6px;
+  border-bottom: 1px solid #e5e7eb;
+  font-size: 9px;
+  font-weight: 600;
+}
+.flags-close {
+  -webkit-app-region: no-drag;
+  background: none;
+  border: none;
+  cursor: pointer;
+  font-size: 9px;
+  padding: 0 2px;
+  line-height: 1;
+  color: #2b2b2b;
+}
+.flags-empty {
+  padding: 8px;
+  text-align: center;
+  color: #6b7280;
+}
+.flags-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.flags-item {
+  padding: 4px 6px;
+  border-bottom: 1px solid #f3f4f6;
+}
+.flags-name {
+  font-weight: 600;
+  font-size: 8px;
+}
+.flags-meta {
+  color: #6b7280;
+  font-size: 7px;
+  margin-top: 1px;
+}
+.flags-reason {
+  font-size: 7px;
+  margin-top: 1px;
+  color: #374151;
+}
+.flags-actions {
+  display: flex;
+  gap: 4px;
+  margin-top: 3px;
+}
+.flags-actions button {
+  -webkit-app-region: no-drag;
+  font-family: var(--pixel);
+  font-size: 7px;
+  padding: 1px 4px;
+  border-radius: 6px;
+  border: 1px solid #2b2b2b;
+  background: #f9fafb;
+  cursor: pointer;
+  color: #2b2b2b;
+}
+.flags-actions button:hover {
+  background: #e5e7eb;
+}
+
 /* ---- "Watching" dot, in the strip under the cat ---- */
 .dot {
   position: absolute;
