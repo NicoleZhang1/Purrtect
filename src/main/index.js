@@ -3,12 +3,16 @@ import { join } from 'path'
 import { spawn } from 'child_process'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
+import { aiAdapter } from './ai.js'
 
-// Window size. DOT_STRIP is a transparent strip under the cat where the green dot lives.
-// It must match the padding-bottom on .wrap in the CSS.
+// Window size constants.
+// DOT_STRIP: transparent strip under the cat for the green dot.
+// TEXTBOX_STRIP: strip for the AI textbox beneath the cat.
+// Both must match the padding-bottom on .wrap in main.css.
 const DOT_STRIP = 14
+const TEXTBOX_STRIP = 34 // height for the AI textbox row
 const BASE_W = 190
-const BASE_H = 180 + DOT_STRIP
+const BASE_H = 180 + DOT_STRIP + TEXTBOX_STRIP
 
 // ---------- Guardian tuning ----------
 const ASK_AFTER_MS = 1200 // chat window must be in front this long before the cat asks
@@ -482,6 +486,36 @@ app.whenReady().then(() => {
       ask(lastExternal)
     } else if (lastExternal) {
       ask(lastExternal)
+    }
+  })
+
+  // AI Textbox: user asks cat a question
+  ipcMain.handle('cat-ask', async (_e, text) => {
+    if (!text || typeof text !== 'string') return "Mrow? You didn't say anything."
+    if (text.length > 500) return "That's a lot of words! Can you make it shorter?"
+    try {
+      const reply = await aiAdapter.answerUserPrompt(text)
+      return reply
+    } catch (err) {
+      console.error('[AI] Error:', err.message)
+      return 'Oh no, my brain froze! Try again later. Mrow...'
+    }
+  })
+
+  // AI: analyze chat screenshot (for Guardian Mode)
+  ipcMain.handle('cat-analyze-chat', async (_e, imageBase64) => {
+    if (guard !== 'watching')
+      return { risk: 'none', reason: 'Not watching', message: '', mood: 'idle' }
+    try {
+      return await aiAdapter.analyzeChatScreenshot(imageBase64)
+    } catch (err) {
+      console.error('[AI] Chat analysis error:', err.message)
+      return {
+        risk: 'none',
+        reason: 'Analysis failed',
+        message: "I couldn't check that. Mrow.",
+        mood: 'idle'
+      }
     }
   })
 

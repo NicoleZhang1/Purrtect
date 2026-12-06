@@ -5,6 +5,7 @@
 ### Changes Made
 
 **Files Modified:**
+
 1. `src/renderer/index.html` - Added `font-src 'self' data:` to CSP for Pixelify Sans font loading
 2. `.gitignore` - Added `.env` and `.env.*` entries
 3. `src/main/index.js` - Removed global hotkeys (Ctrl+Shift+P, Ctrl+Shift+Q); added `cat-toggle-guardian` IPC handler for triple-click
@@ -15,6 +16,7 @@
 8. `docs/DECISIONS.md` - Created decisions log
 
 **Issues Fixed:**
+
 - ✅ CSP font-src directive missing (was blocking Pixelify Sans)
 - ✅ .env not in .gitignore
 - ✅ Global hotkey conflicts (Ctrl+Shift+P, Ctrl+Shift+Q) removed
@@ -23,12 +25,14 @@
 - ✅ Build passes
 
 **Verification:**
+
 - ✅ `npm run lint` - passes (0 errors, 0 warnings)
 - ✅ `npm run build` - passes
 
 ### Next: M1 - Guardian Shell Verification
 
 Need to verify at runtime:
+
 - [ ] App starts without console errors
 - [ ] Font loads correctly (Pixelify Sans)
 - [ ] Cat renders and is draggable
@@ -52,7 +56,7 @@ Need to verify at runtime:
 
 ---
 
-## M2: Textbox with Mock AI (Planned)
+## M2: Textbox with Mock AI (In Progress)
 
 ---
 

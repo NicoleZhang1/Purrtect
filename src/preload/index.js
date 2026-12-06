@@ -18,7 +18,12 @@ const cat = {
   answer: (yes) => ipcRenderer.send('cat-answer', yes),
   dismiss: () => ipcRenderer.send('cat-dismiss'),
   setBubbleSize: (px) => ipcRenderer.invoke('cat-bubble', px),
-  toggleGuardian: () => ipcRenderer.send('cat-toggle-guardian')
+  toggleGuardian: () => ipcRenderer.send('cat-toggle-guardian'),
+
+  // AI features
+  ask: (text) => ipcRenderer.invoke('cat-ask', text),
+  analyzeChat: (imageBase64, context) =>
+    ipcRenderer.invoke('cat-analyze-chat', imageBase64, context)
 }
 
 if (process.contextIsolated) {

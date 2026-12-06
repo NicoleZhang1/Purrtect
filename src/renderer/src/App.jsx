@@ -3,6 +3,7 @@ import PropTypes from 'prop-types'
 import '@fontsource/pixelify-sans/400.css'
 import '@fontsource/pixelify-sans/600.css'
 import { moods } from './moods'
+import AiTextbox from './components/AiTextbox'
 
 const FRAME_W = 32 // width of one frame in your sprite sheets
 const CAT_W = 150
@@ -237,6 +238,9 @@ export default function App() {
   const [bubbleShown, setBubbleShown] = useState(false)
   const [wrapW, setWrapW] = useState(190)
   const wrapRef = useRef(null)
+  // AI textbox state
+  const [aiReply, setAiReply] = useState(null)
+  const [aiLoading, setAiLoading] = useState(false)
 
   // Triple-click detection for Guardian Mode toggle
   const clickCountRef = useRef(0)
@@ -255,6 +259,22 @@ export default function App() {
     if (clickCountRef.current === 3) {
       clickCountRef.current = 0
       window.cat?.toggleGuardian?.()
+    }
+  }
+
+  const handleAsk = async (text) => {
+    setAiLoading(true)
+    try {
+      const reply = await window.cat?.ask(text)
+      setAiReply(reply)
+      // Show reply in speech bubble
+      setTimeout(() => setAiReply(null), 8000)
+    } catch (err) {
+      console.error('[AI] Ask error:', err)
+      setAiReply('Oh no, something went wrong! Mrow...')
+      setTimeout(() => setAiReply(null), 5000)
+    } finally {
+      setAiLoading(false)
     }
   }
 
@@ -289,12 +309,12 @@ export default function App() {
   const catLeft = (wrapW - CAT_W) / 2
   const headPx = catLeft + headX * CAT_W
 
-  // Reserve a fixed area when a bubble appears so changing messages never resizes the window.
+  // Grow/shrink the window upward for the speech bubble (guard messages OR ai replies).
+  const bubbleActive = !!guard.text || !!aiReply
   useLayoutEffect(() => {
     let cancelled = false
-    if (!guard.text) {
+    if (!bubbleActive) {
       window.cat?.setBubbleSize(0)
-      // Defer state update to avoid synchronous setState in layout effect
       setTimeout(() => {
         if (!cancelled) setBubbleShown(false)
       }, 0)
@@ -306,7 +326,7 @@ export default function App() {
     return () => {
       cancelled = true
     }
-  }, [guard.text])
+  }, [bubbleActive])
 
   // Startup sequence, then the pet mode loop
   useEffect(() => {
@@ -373,7 +393,18 @@ export default function App() {
 
   return (
     <div className="wrap" ref={wrapRef}>
-      <div className="cat" style={{ width: CAT_W }} onClick={handleCatClick}>
+      <div className="cat" style={{ width: CAT_W }}>
+        {/* Transparent overlay for triple-click detection (no-drag so clicks work) */}
+        <div
+          className="click-overlay"
+          style={{
+            position: 'absolute',
+            inset: 0,
+            zIndex: 5,
+            WebkitAppRegion: 'no-drag'
+          }}
+          onClick={handleCatClick}
+        />
         {ready && (
           <Sprite
             key={shownMood}
@@ -404,6 +435,28 @@ export default function App() {
             )}
           </div>
         )}
+        {/* AI reply bubble (temporary, from textbox) */}
+        {aiReply && !guard.text && (
+          <div
+            className="bubble"
+            style={{
+              opacity: bubbleShown ? 1 : 0,
+              '--bubble-left': `${headPx - catLeft}px`,
+              '--bubble-max-w': `${BUBBLE_MAX_W}px`
+            }}
+          >
+            {aiReply}
+          </div>
+        )}
+      </div>
+
+      {/* AI Textbox area - sits between cat and dot strip */}
+      <div className="ai-textbox-area">
+        <AiTextbox
+          onSend={handleAsk}
+          disabled={aiLoading}
+          placeholder={aiLoading ? 'Thinking...' : 'Ask the cat...'}
+        />
       </div>
 
       {guard.state === 'watching' && <div className="dot" style={{ left: headPx }} />}

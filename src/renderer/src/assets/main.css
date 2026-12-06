@@ -19,7 +19,45 @@ body,
   justify-content: flex-end; /* cat stays at the bottom as the window grows upward */
   align-items: center;
   height: 100%;
-  padding-bottom: 14px; /* the strip under the cat for the green dot. Must match DOT_STRIP in main/index.js */
+  /* DOT_STRIP (14) + TEXTBOX_STRIP (34) = 48. Must match BASE_H in main/index.js */
+  padding-bottom: 48px;
+}
+
+/* Textbox area - sits between the cat and the dot strip */
+.ai-textbox-area {
+  position: absolute;
+  bottom: 14px; /* sits above the 14px dot strip */
+  left: 50%;
+  transform: translateX(-50%);
+  width: calc(100% - 8px);
+  max-width: 174px;
+  -webkit-app-region: no-drag;
+  z-index: 5;
+}
+
+.ai-textbox-wrap {
+  background: rgba(255, 255, 255, 0.92);
+  border: 2px solid #2b2b2b;
+  border-radius: 8px;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+.ai-textbox {
+  display: block;
+  width: 100%;
+  min-height: 26px;
+  max-height: 70px;
+  padding: 3px 5px;
+  box-sizing: border-box;
+  background: transparent;
+  border: none;
+  outline: none;
+  resize: none;
+  font-family: var(--pixel);
+  font-size: 9px;
+  line-height: 1.3;
+  color: #2b2b2b;
 }
 
 .cat {
@@ -117,7 +155,7 @@ body,
 /* ---- "Watching" dot, in the strip under the cat ---- */
 .dot {
   position: absolute;
-  bottom: 1px;
+  bottom: var(--dot-bottom, 1px);
   width: 12px;
   height: 12px;
   box-sizing: border-box;
