@@ -1,31 +1,28 @@
 // Purrtect screenshot change detector
-// Captures ONLY the watched window (matched by its window handle, never the whole screen),
-// diffs frames, and calls the AI adapter when the window settles after a change.
-// A screenshot identical to the last one sent is never sent again.
+// How it captures: desktopCapturer.getSources({ types: ['window'] }) was taking about 3.4 seconds
+// per call, because it grabs a thumbnail of EVERY window. So instead one screen grab is taken
+// and cropped to the watched window's rectangle (sent in by the main process as target.rect).
+// Only the cropped window area is kept: the full screen grab is thrown away straight after
+// the crop, and nothing is saved to disk or logged.
+// While watching, Purrtect's own windows are hidden from screen captures, so the cat, its
+// bubble and the textbox never appear in the picture (they would be read as chat messages).
 // The position of the new message is found here by comparing frames, without the AI.
-// Screenshots are NEVER saved to disk or logged.
+// A screenshot identical to the last one sent is never sent again.
 
-import { app, desktopCapturer } from 'electron'
+import { desktopCapturer, screen, BrowserWindow } from 'electron'
 import { is } from '@electron-toolkit/utils'
 
-// desktopCapturer.getSources() tries to capture EVERY window on the desktop, and Chromium prints
-// an ERROR line for each window Windows won't let it capture (it happens on every poll, and it is
-// harmless: our own window is picked out afterwards). This hides Chromium's own log lines.
-// Errors from our code (console.error) still show.
-app.commandLine.appendSwitch('log-level', '3')
-
 // ---------- Tuning constants ----------
-const POLL_MS = 800 // how often to grab a low-res thumbnail (local only, no AI cost)
-const SETTLE_MS = 500 // the window must be still this long before we call AI
+const POLL_MS = 500 // how often to look at the chat (local only, no AI cost)
+const SETTLE_MS = 400 // the window must be still this long before we call AI
 const MIN_CALL_MS = 4000 // minimum gap between AI calls (ai.js enforces the same gap)
-const THUMB_W = 320 // thumbnail width for diffing (keep cheap)
-const THUMB_H = 200 // thumbnail height for diffing
+const THUMB_W = 320 // size of the small copy used for diffing (keep cheap)
+const THUMB_H = 200
 const DIFF_THRESHOLD = 0.006 // a change starts at this share of pixels
 const BIG_DIFF = 0.03 // bigger than this = the window is still moving
 const SAME_AS_LAST = 0.01 // closer than this to the last screenshot sent = the same screenshot
-const MAX_WAIT_MS = 1000 // send at most this long after a change, even if it never goes calm
-const CAPTURE_W = 1024 // full screenshot width sent to AI (smaller = faster upload)
-const CAPTURE_H = 640 // full screenshot height sent to AI
+const MAX_WAIT_MS = 800 // send at most this long after a change, even if it never goes calm
+const CAPTURE_W = 1024 // width of the screenshot sent to AI (smaller = faster upload)
 const JPEG_QUALITY = 80 // JPEG is far smaller than PNG, so it uploads much faster
 
 // Message finding
@@ -45,27 +42,102 @@ let lastTargetId = '' // which chat lastSentPixels belongs to
 let changedAt = 0 // when we first detected a change
 let lastBigAt = 0 // when the window last changed a lot
 let lastCallAt = 0 // when we last called the AI
+let lastWhy = '' // the last "can't capture" reason printed, so it isn't repeated every poll
 
 // Provided by startCapture() / stopCapture()
 let onAnalysis = null // callback(imageBase64, spot) => void
-let watchTarget = null // { proc, key, hwnd } - hwnd is the window being watched
+let watchTarget = null // { proc, key, hwnd, rect } - rect is the window's position in physical pixels
+
+// Prints a reason once, until something different happens (dev only)
+function why(text) {
+  if (!is.dev || text === lastWhy) return
+  lastWhy = text
+  console.log(`[capture] ${text}`)
+}
+
+// ---------- Hide our own windows from screen captures while watching ----------
+function protectOwnWindows(on) {
+  for (const w of BrowserWindow.getAllWindows()) {
+    try {
+      if (!w.isDestroyed()) w.setContentProtection(on)
+    } catch {
+      /* not supported on this system: the cat may show up in the picture */
+    }
+  }
+}
 
 // ---------- Capture ----------
-// Returns the thumbnail of the watched window, or null. There is no full-screen fallback:
-// if the window can't be found (closed, minimised), nothing is captured.
-async function grab(target, width, height) {
-  if (!target?.hwnd) return null
+function toDip(rect) {
+  return typeof screen.screenToDipRect === 'function' ? screen.screenToDipRect(null, rect) : rect
+}
+function toPhysical(rect) {
+  return typeof screen.dipToScreenRect === 'function' ? screen.dipToScreenRect(null, rect) : rect
+}
+
+// Which display holds the window, and which part of that display to keep (physical pixels).
+// A maximised Windows window reports a rectangle a few pixels bigger than the screen, so the
+// rectangle is trimmed to the display instead of being rejected.
+function locate(target) {
+  const r = target?.rect
+  if (!r || !(r.width > 0) || !(r.height > 0)) return { why: 'no window position yet' }
+  const display = screen.getDisplayMatching(toDip(r))
+  const d = toPhysical(display.bounds)
+  const x0 = Math.max(r.x, d.x)
+  const y0 = Math.max(r.y, d.y)
+  const x1 = Math.min(r.x + r.width, d.x + d.width)
+  const y1 = Math.min(r.y + r.height, d.y + d.height)
+  if (x1 - x0 < 80 || y1 - y0 < 80) {
+    return {
+      why: `window is off screen or minimised (window ${r.x},${r.y} ${r.width}x${r.height}; screen ${d.x},${d.y} ${d.width}x${d.height})`
+    }
+  }
+  return { display, d, crop: { x: x0 - d.x, y: y0 - d.y, width: x1 - x0, height: y1 - y0 } }
+}
+
+// One frame of the watched window: { send, thumb }
+//  send  = the picture for the AI (about CAPTURE_W wide)
+//  thumb = a small copy for diffing
+async function grabFrame(target) {
+  const loc = locate(target)
+  if (loc.why) {
+    why(loc.why)
+    return null
+  }
+  const { display, d, crop } = loc
+
+  // Ask for the whole screen at a scale that makes the window about CAPTURE_W wide
+  const scale = Math.min(1, CAPTURE_W / crop.width)
+  let sources
   try {
-    const sources = await desktopCapturer.getSources({
-      types: ['window'],
-      thumbnailSize: { width, height }
+    sources = await desktopCapturer.getSources({
+      types: ['screen'],
+      thumbnailSize: {
+        width: Math.max(1, Math.round(d.width * scale)),
+        height: Math.max(1, Math.round(d.height * scale))
+      }
     })
-    const match = sources.find((s) => s.id.split(':')[1] === String(target.hwnd))
-    return match && !match.thumbnail.isEmpty() ? match.thumbnail : null
   } catch (err) {
     console.error('[screenshot] getSources failed:', err.message)
     return null
   }
+  const src = sources.find((s) => String(s.display_id) === String(display.id)) || sources[0]
+  if (!src || src.thumbnail.isEmpty()) {
+    why('the screen could not be captured')
+    return null
+  }
+
+  // Keep only the window's area; the rest of the screen grab is dropped here
+  const ts = src.thumbnail.getSize()
+  const sx = ts.width / d.width
+  const sy = ts.height / d.height
+  const x = Math.min(ts.width - 1, Math.max(0, Math.round(crop.x * sx)))
+  const y = Math.min(ts.height - 1, Math.max(0, Math.round(crop.y * sy)))
+  const width = Math.max(1, Math.min(ts.width - x, Math.round(crop.width * sx)))
+  const height = Math.max(1, Math.min(ts.height - y, Math.round(crop.height * sy)))
+  const send = src.thumbnail.crop({ x, y, width, height })
+  const thumb = send.resize({ width: THUMB_W, height: THUMB_H, quality: 'good' })
+  lastWhy = ''
+  return { send, thumb }
 }
 
 // ---------- Pixel diff ----------
@@ -196,17 +268,14 @@ async function poll() {
 
 async function pollOnce() {
   const grabStart = Date.now()
-  const thumb = await grab(watchTarget, THUMB_W, THUMB_H)
+  const frame = await grabFrame(watchTarget)
   const now = Date.now()
   const grabMs = now - grabStart
-  if (!thumb) {
-    if (is.dev) console.log('[capture] watched window not found (minimised or closed?)')
-    return
-  }
+  if (!frame) return // the reason has been printed by grabFrame
   if (!onAnalysis) return
 
-  const { width, height } = thumb.getSize()
-  const pixels = thumb.toBitmap()
+  const { width, height } = frame.thumb.getSize()
+  const pixels = frame.thumb.toBitmap()
   const before = prevPixels
   const diff = diffPixels(before, pixels)
   prevPixels = pixels
@@ -252,13 +321,10 @@ async function pollOnce() {
     if (is.dev) console.log('[capture] change at the input box, not sent')
     return
   }
-  const fullStart = Date.now()
-  const full = await grab(watchTarget, CAPTURE_W, CAPTURE_H)
-  if (!full || !onAnalysis) return
-  const fullMs = Date.now() - fullStart
-  // Converted to a base64 JPEG, never saved. Used only for the AI call
+
+  // This frame is already full size, so it is sent as it is: no second capture
   const encStart = Date.now()
-  const image = full.toJPEG(JPEG_QUALITY).toString('base64')
+  const image = frame.send.toJPEG(JPEG_QUALITY).toString('base64')
   const encMs = Date.now() - encStart
   lastSentPixels = pixels
   // Time of the actual call, so this gap is never shorter than the one ai.js enforces
@@ -266,9 +332,10 @@ async function pollOnce() {
   lastCallAt = sentAt
   if (is.dev) {
     console.log(
-      `[capture] sending a screenshot (${((sentAt - startedAt) / 1000).toFixed(1)}s after the change started; full capture ${fullMs}ms, encode ${encMs}ms)`
+      `[capture] sending a screenshot (${((sentAt - startedAt) / 1000).toFixed(1)}s after the change started; encode ${encMs}ms)`
     )
   }
+  // Never saved. Used only for the AI call
   Promise.resolve(onAnalysis(image, spot))
     .then(() => {
       if (is.dev) console.log(`[capture] AI answered in ${((Date.now() - sentAt) / 1000).toFixed(1)}s`)
@@ -284,6 +351,8 @@ export function startCapture(target, analysisCallback) {
   prevPixels = null
   baseline = null
   changedAt = 0
+  lastWhy = ''
+  protectOwnWindows(true) // keep the cat out of the picture
   // Pausing and resuming the same chat keeps "the last screenshot sent", so an unchanged
   // window is not sent again after a tab switch. A different target starts fresh.
   const id = `${target?.proc}|${target?.key || ''}`
@@ -302,6 +371,7 @@ export function stopCapture() {
   prevPixels = null
   baseline = null
   changedAt = 0
+  protectOwnWindows(false) // the cat shows up in screen recordings again
 }
 
 export function updateTarget(target) {

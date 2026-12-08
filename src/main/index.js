@@ -359,6 +359,7 @@ function startWatching() {
   leftAt = 0
   if (lastExternal && matchesTarget(target, lastExternal)) {
     target.hwnd = lastExternal.hwnd
+    target.rect = lastExternal.rect // the capture crops the screen to this rectangle
     watchedRect = lastExternal.rect
   }
   // Start screenshot capture for chat analysis
@@ -524,6 +525,7 @@ function onForeground(info) {
     // Keep the watched window's handle and position current (it can be moved or resized)
     if (target && matchesTarget(target, info)) {
       target.hwnd = info.hwnd
+      target.rect = info.rect // keeps the capture area in step with the window
       watchedRect = info.rect
     }
     leftAt = 0
