@@ -77,7 +77,6 @@ body,
   pointer-events: none;
 }
 
-/* ---- Speech bubble ---- */
 .bubble {
   -webkit-app-region: no-drag;
   position: absolute;
@@ -151,7 +150,6 @@ body,
   background: #e2e2e2;
 }
 
-/* ---- Memory button (flags panel toggle) in the dot strip ---- */
 .memory-btn {
   -webkit-app-region: no-drag;
   position: absolute;
@@ -176,7 +174,6 @@ body,
   background: #a78bfa;
 }
 
-/* ---- Flags panel overlay ---- */
 .flags-panel {
   -webkit-app-region: no-drag;
   position: absolute;
@@ -261,7 +258,6 @@ body,
   background: #e5e7eb;
 }
 
-/* ---- "Watching" dot, in the strip under the cat ---- */
 .dot {
   position: absolute;
   bottom: var(--dot-bottom, 1px);

@@ -12,7 +12,7 @@
 import { desktopCapturer, screen, BrowserWindow } from 'electron'
 import { is } from '@electron-toolkit/utils'
 
-// ---------- Demo switch ----------
+// Demo switch
 // true  = the cat is hidden from screen captures while watching (normal use). This also hides it
 //         from YOUR screenshots and screen recordings.
 // false = the cat shows up in screenshots and recordings. Use this while recording a demo. The
@@ -20,7 +20,7 @@ import { is } from '@electron-toolkit/utils'
 //         react to the bubble's own text. Set it back to true afterwards.
 const HIDE_CAT_FROM_CAPTURE = false
 
-// ---------- Tuning constants ----------
+// Tuning constants
 const POLL_MS = 500 // how often to look at the chat (local only, no AI cost)
 const SETTLE_MS = 400 // the window must be still this long before we call AI
 const MIN_CALL_MS = 4000 // minimum gap between AI calls (ai.js enforces the same gap)
@@ -41,7 +41,7 @@ const MAX_BOX = 0.45 // a changed box taller than this share of the window is no
 const TYPING_ZONE = 0.92 // a change that starts below this share of the window is the input box
 const COL_CHANGED = 40 // brightness change that counts as a changed pixel when finding columns
 
-// ---------- State ----------
+// State
 let pollTimer = null
 let prevPixels = null // thumbnail bytes from the last poll
 let baseline = null // thumbnail bytes from just before the current change began
@@ -63,19 +63,18 @@ function why(text) {
   console.log(`[capture] ${text}`)
 }
 
-// ---------- Hide our own windows from screen captures while watching ----------
+// Hide our own windows from screen captures while watching
 function protectOwnWindows(on) {
   const protect = on && HIDE_CAT_FROM_CAPTURE
   for (const w of BrowserWindow.getAllWindows()) {
     try {
       if (!w.isDestroyed()) w.setContentProtection(protect)
     } catch {
-      /* not supported on this system: the cat may show up in the picture */
-    }
+  }
   }
 }
 
-// ---------- Capture ----------
+// Capture
 function toDip(rect) {
   return typeof screen.screenToDipRect === 'function' ? screen.screenToDipRect(null, rect) : rect
 }
@@ -149,7 +148,7 @@ async function grabFrame(target) {
   return { send, thumb }
 }
 
-// ---------- Pixel diff ----------
+// Pixel diff
 function diffPixels(a, b) {
   if (!a || !b || a.length !== b.length) return 1
   let changed = 0
@@ -163,7 +162,7 @@ function diffPixels(a, b) {
   return changed / (a.length / 16)
 }
 
-// ---------- Finding the new message (no AI) ----------
+// Finding the new message
 function lum(px, i) {
   return 0.114 * px[i] + 0.587 * px[i + 1] + 0.299 * px[i + 2] // bytes are B, G, R, A
 }
@@ -263,7 +262,7 @@ function findMessage(oldPx, curPx, w, h) {
   }
 }
 
-// ---------- Poll loop ----------
+// Poll loop
 async function poll() {
   if (!onAnalysis) return // stopped
   try {
@@ -352,7 +351,7 @@ async function pollOnce() {
     .catch(() => {})
 }
 
-// ---------- Public API ----------
+// Public API
 export function startCapture(target, analysisCallback) {
   if (pollTimer) return // already running
   watchTarget = target

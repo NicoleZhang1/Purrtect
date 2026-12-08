@@ -20,7 +20,7 @@ const BASE_W = 190
 const BUBBLE_SPACE = 96 // matches the bubble height the renderer asks for
 const BASE_H = 180 + DOT_STRIP + TEXTBOX_STRIP + BUBBLE_SPACE
 
-// ---------- Guardian tuning ----------
+// Guardian tuning
 const ASK_AFTER_MS = 1200 // chat window must be in front this long before the cat asks
 const ASK_TIMEOUT_MS = 0 // no timeout - wait for user answer
 const COOLDOWN_MS = 30 * 60 * 1000 // after "not now" or a manual stop, no auto-prompts for this long
@@ -32,7 +32,7 @@ const HINT_MS = 12000 // how long the how-to-start hint stays up after the cat l
 
 let mainWin = null
 
-// ---------- Guardian state ----------
+// Guardian state
 // 'pet'      = normal desktop pet
 // 'asking'   = the Yes / Not now question is showing
 // 'watching' = watching the chat window (green dot on)
@@ -60,7 +60,7 @@ const HISTORY_TURNS = 3
 let watchedRect = null // where the watched window is, in physical pixels: { x, y, width, height }
 let slideTimer = null
 
-// ---------- Thrown-in intro: parabolic flight, 3 bounces, squeak on each ----------
+// Thrown-in intro: parabolic flight, 3 bounces, squeak on each
 function playIntro(win, onDone) {
   const wa = screen.getPrimaryDisplay().workArea
   const [w, h] = win.getSize()
@@ -136,7 +136,7 @@ function playIntro(win, onDone) {
   }, 16)
 }
 
-// ---------- Wandering: only teleports when switching animations ----------
+// Wandering: only teleports when switching animations
 const NO_TELEPORT = new Set(['sleepy', 'sleep', 'box1', 'box2'])
 let currentMood = 'idle'
 let teleportDue = false
@@ -171,7 +171,7 @@ function startWandering(win) {
   })
 }
 
-// ---------- Front-window watcher (Windows): a hidden PowerShell prints the front window every 0.4s ----------
+// Front-window watcher (Windows): a hidden PowerShell prints the front window every 0.4s
 const PS_SCRIPT = `
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 Add-Type @"
@@ -271,7 +271,7 @@ function matchesTarget(t, info) {
   return !t.key || cleanTitle(info.title).includes(t.key)
 }
 
-// ---------- Guardian logic ----------
+// Guardian logic
 // One function decides what the renderer shows, from the current state.
 function publish() {
   if (lastAlert && Date.now() - lastAlert.at > ALERT_TTL_MS) lastAlert = null
@@ -565,7 +565,7 @@ function startGuardian() {
   fgProc = watchForeground(onForeground)
 }
 
-// ---------- Window ----------
+// Window
 // The only right-click menu: Quit. Built from scratch, so Windows' default window items
 // (Minimize, Maximize, ...) never appear.
 let menuOpen = false // one right-click can fire both the native and the page handler

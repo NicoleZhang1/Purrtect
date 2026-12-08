@@ -20,7 +20,6 @@ function load() {
       return JSON.parse(raw)
     }
   } catch {
-    /* corrupted — start fresh */
   }
   return []
 }
@@ -37,8 +36,6 @@ function purgeExpired(flags) {
   const cutoff = Date.now() - EXPIRY_MS
   return flags.filter((f) => f.lastSeen > cutoff)
 }
-
-// ---------- Public API ----------
 
 // Add or update a flag for a contact.
 // Fields: app (string), contact (string), level ('caution'|'danger'), reason (string)

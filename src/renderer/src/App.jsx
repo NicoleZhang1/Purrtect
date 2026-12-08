@@ -9,7 +9,6 @@ import FlagsPanel from './components/FlagsPanel'
 const FRAME_W = 32 // width of one frame in your sprite sheets
 const CAT_W = 150
 
-// ---------- Intro: box ----------
 const BOX_HOLD_MS = 3000 // how long it sits in the box after landing
 
 // Hand-timed animations: [frameIndex, milliseconds to hold it].
@@ -68,7 +67,6 @@ const ONCE = new Set(['box2'])
 const BUBBLE_MAX_W = 220
 const BUBBLE_EDGE = 36 // total space kept free around the bubble inside the window (both sides)
 
-// ---------- Horizontal centre of each animation ----------
 const IDLE_NOSE_X = 10 // column of the nose in frame 0 of Idle.png
 
 // The sprite is shifted so the cat sits in the middle of the cat box (where the textbox,
@@ -99,13 +97,11 @@ function measureCentre(img, count) {
     for (let x = 0; x < FRAME_W; x++) if (hits[x] >= count * 0.9) body.push(x)
     if (!body.length) return 0.5
     return (body[0] + body[body.length - 1] + 1) / 2 / FRAME_W
-  } catch {
-    /* canvas blocked: keep the 0.5 fallback */
-    return 0.5
-  }
+      } catch {
+        return 0.5
+      }
 }
 
-// ---------- Load and decode every sheet up front so switching never flashes ----------
 const sheetInfo = {}
 function loadSheets() {
   return Promise.all(
@@ -115,7 +111,6 @@ function loadSheets() {
       try {
         await img.decode()
       } catch {
-        /* still use whatever size we got */
       }
       const count = Math.max(1, Math.round(img.naturalWidth / FRAME_W))
       sheetInfo[src] = {
@@ -128,7 +123,6 @@ function loadSheets() {
   )
 }
 
-// ---------- Squeaky toy sound ----------
 let audioCtx
 function getCtx() {
   if (!audioCtx) audioCtx = new AudioContext({ latencyHint: 'interactive' })
@@ -231,7 +225,6 @@ export default function App() {
   const wrapRef = useRef(null)
   // AI textbox state
   const [aiLoading, setAiLoading] = useState(false)
-  // Flags panel state
   const [showFlags, setShowFlags] = useState(false)
   const dragRef = useRef(null) // last screen position while dragging the cat
 
@@ -272,8 +265,6 @@ export default function App() {
       }),
     []
   )
-
-  // Tell the main process every time the animation changes
   useEffect(() => {
     window.cat?.setMood(mood)
   }, [mood])
