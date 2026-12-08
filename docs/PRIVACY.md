@@ -14,10 +14,13 @@ Purrtect is a desktop pet. Its optional Guardian mode can watch a chat window an
 - **A green dot is shown whenever the cat is watching.** Switching away from the watched app or tab hides the dot, any alert and the textbox while the app is paused.
 - **Screenshots are not saved.** A window thumbnail is captured in memory, turned into base64 for the AI call, then dropped. Nothing is written to disk and nothing is logged.
 - **No conversation transcripts are stored.**
+- **Short in-memory context for follow-up questions.** After an alert, the cat keeps a one-sentence summary written by the AI (no names, no quotes) and the last 3 textbox questions and answers. These are sent with the next textbox question so "what do I do?" is understood. They are held in memory only, never written to disk, and cleared when watching stops or the app restarts. The summary expires after 10 minutes.
 
 ## Known gaps (open)
 
-- **Full-screen fallback (accepted).** If the watched app cannot be found, the capture uses the primary display (`src/main/screenshot.js`, `getSource`). The developer has accepted this. It only happens while guardian mode is on.
+- **No full-screen capture.** Only the watched window is captured, found by its window handle (for a browser, the window with the watched tab in front). If that window cannot be found or is minimised, nothing is captured. This replaces the earlier full-screen fallback.
+- **Duplicate screenshots are not sent.** A screenshot that looks the same as the last one sent to the AI is skipped.
+- **Message position is found locally.** The cat's position next to a message comes from comparing two screenshots on the computer, not from the AI.
 - **Consent is forgotten on restart.** The app asks again after it restarts.
 - **Browser tabs are followed by name.** Triple-click in a browser follows that tab's leading name (for example `discord` from "Discord | #general"). Switching to another tab pauses watching. Another tab with the same name is treated as the same tab.
 

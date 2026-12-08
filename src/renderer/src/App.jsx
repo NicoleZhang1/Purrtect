@@ -64,8 +64,9 @@ const PERKY_FPS = 12 // idle at this speed = "perked up" while asking
 // Animations that play once and stop on their last frame
 const ONCE = new Set(['box2'])
 
-// Speech bubble: max width
+// Speech bubble: max width, and the space kept free at the window's edges
 const BUBBLE_MAX_W = 220
+const BUBBLE_EDGE = 36 // total space kept free around the bubble inside the window (both sides)
 
 // ---------- Horizontal centre of each animation ----------
 const IDLE_NOSE_X = 10 // column of the nose in frame 0 of Idle.png
@@ -229,7 +230,6 @@ export default function App() {
   const [wrapW, setWrapW] = useState(190)
   const wrapRef = useRef(null)
   // AI textbox state
-  const [aiReply, setAiReply] = useState(null)
   const [aiLoading, setAiLoading] = useState(false)
   // Flags panel state
   const [showFlags, setShowFlags] = useState(false)
@@ -243,14 +243,11 @@ export default function App() {
     }
     setAiLoading(true)
     try {
-      const reply = await window.cat?.ask(text)
-      setAiReply(reply)
-      // Show reply in speech bubble
-      setTimeout(() => setAiReply(null), 8000)
+      // The answer comes back through the guardian bubble (see showAlert in the main process),
+      // so it stays until the next question or the next alert replaces it
+      await window.cat?.ask(text)
     } catch (err) {
       console.error('[AI] Ask error:', err)
-      setAiReply('Oh no, something went wrong! Mrow...')
-      setTimeout(() => setAiReply(null), 5000)
     } finally {
       setAiLoading(false)
     }
@@ -270,11 +267,8 @@ export default function App() {
       window.cat?.onGuard((g) => {
         guardRef.current = g
         setGuard(g)
-        // Not watching (off, or paused on another tab): close the contact panel and drop any reply
-        if (g.state !== 'watching') {
-          setShowFlags(false)
-          setAiReply(null)
-        }
+        // Not watching (off, or paused on another tab): close the contact panel
+        if (g.state !== 'watching') setShowFlags(false)
       }),
     []
   )
@@ -292,7 +286,7 @@ export default function App() {
   const centrePx = wrapW / 2
 
   // Grow/shrink the window upward for the speech bubble (guard messages OR ai replies).
-  const bubbleActive = !!guard.text || !!aiReply
+  const bubbleActive = !!guard.text
   useLayoutEffect(() => {
     let cancelled = false
     if (!bubbleActive) {
@@ -436,7 +430,10 @@ export default function App() {
             style={{
               opacity: bubbleShown ? 1 : 0,
               '--bubble-left': `${centrePx - (wrapW - CAT_W) / 2}px`,
-              '--bubble-max-w': `${BUBBLE_MAX_W}px`
+              '--bubble-max-w': `${BUBBLE_MAX_W}px`,
+              // Explicit width: without it the bubble can only grow to the right of its centre
+              // point, so it comes out half as wide as the window and long text runs too tall
+              width: `${Math.min(BUBBLE_MAX_W, wrapW - BUBBLE_EDGE)}px`
             }}
           >
             {guard.text}
@@ -448,19 +445,6 @@ export default function App() {
                 </button>
               </div>
             )}
-          </div>
-        )}
-        {/* AI reply bubble (temporary, from textbox) */}
-        {aiReply && !guard.text && (
-          <div
-            className="bubble"
-            style={{
-              opacity: bubbleShown ? 1 : 0,
-              '--bubble-left': `${centrePx - (wrapW - CAT_W) / 2}px`,
-              '--bubble-max-w': `${BUBBLE_MAX_W}px`
-            }}
-          >
-            {aiReply}
           </div>
         )}
       </div>

@@ -51,6 +51,14 @@ let lastLogged = ''
 let askTimer = null
 let sayTimer = null
 let fgProc = null
+// Small memory so the cat understands follow-up questions. Kept in memory only, never saved,
+// and cleared when watching stops. No message text: just a short summary written by the AI.
+let situation = null // { summary, at } what the last alert was about
+let askHistory = [] // the last few { q, a } from the textbox
+let userName = '' // set with /me in the textbox, so the AI can tell which messages are the child's
+const HISTORY_TURNS = 3
+let watchedRect = null // where the watched window is, in physical pixels: { x, y, width, height }
+let slideTimer = null
 
 // ---------- Thrown-in intro: parabolic flight, 3 bounces, squeak on each ----------
 function playIntro(win, onDone) {
@@ -170,21 +178,27 @@ Add-Type @"
 using System;
 using System.Runtime.InteropServices;
 using System.Text;
+[StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
 public class FG {
+  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
   [DllImport("user32.dll")] public static extern int GetWindowThreadProcessId(IntPtr h, out int pid);
 }
 "@
+[void][FG]::SetProcessDPIAware()
 while ($true) {
   $h = [FG]::GetForegroundWindow()
+  $r = New-Object RECT
+  [void][FG]::GetWindowRect($h, [ref]$r)
   $sb = New-Object System.Text.StringBuilder 512
   [void][FG]::GetWindowText($h, $sb, 512)
   $wpid = 0
   [void][FG]::GetWindowThreadProcessId($h, [ref]$wpid)
   $name = ""
   try { $name = (Get-Process -Id $wpid -ErrorAction Stop).ProcessName } catch {}
-  Write-Output ("{0}|{1}|{2}" -f $wpid, $name, $sb.ToString())
+  Write-Output ("{0}|{1}|{2}|{3},{4},{5},{6}|{7}" -f $wpid, $name, $h.ToInt64(), $r.L, $r.T, $r.R, $r.B, $sb.ToString())
   Start-Sleep -Milliseconds 400
 }
 `
@@ -211,9 +225,17 @@ function watchForeground(onChange) {
     while ((i = buf.indexOf('\n')) >= 0) {
       const line = buf.slice(0, i).trim()
       buf = buf.slice(i + 1)
-      const [pid, proc, ...rest] = line.split('|')
-      if (pid)
-        onChange({ pid: Number(pid), proc: (proc || '').toLowerCase(), title: rest.join('|') })
+      const [pid, proc, hwnd, box, ...rest] = line.split('|')
+      if (pid) {
+        const [l, t, r, b] = (box || '').split(',').map(Number)
+        onChange({
+          pid: Number(pid),
+          proc: (proc || '').toLowerCase(),
+          hwnd: Number(hwnd),
+          rect: { x: l, y: t, width: r - l, height: b - t }, // physical pixels
+          title: rest.join('|')
+        })
+      }
     }
   })
   ps.on('error', (e) => console.error('[guardian] window watcher failed:', e.message))
@@ -229,8 +251,9 @@ function isChatWindow({ proc }) {
 }
 
 // Auto-detected (Discord): the whole program
+// hwnd = the window to screenshot (kept up to date in onForeground)
 function autoTarget(info) {
-  return { proc: info.proc, key: null }
+  return { proc: info.proc, key: null, hwnd: info.hwnd }
 }
 
 // Triple-click: exactly what is in front right now.
@@ -238,9 +261,9 @@ function autoTarget(info) {
 //  - any other app: the whole program
 function manualTarget(info) {
   if (BROWSERS.has(info.proc)) {
-    return { proc: info.proc, key: tabKey(info.title) || null }
+    return { proc: info.proc, key: tabKey(info.title) || null, hwnd: info.hwnd }
   }
-  return { proc: info.proc, key: null }
+  return { proc: info.proc, key: null, hwnd: info.hwnd }
 }
 
 function matchesTarget(t, info) {
@@ -334,6 +357,10 @@ function startWatching() {
   pendingTarget = null
   guard = 'watching'
   leftAt = 0
+  if (lastExternal && matchesTarget(target, lastExternal)) {
+    target.hwnd = lastExternal.hwnd
+    watchedRect = lastExternal.rect
+  }
   // Start screenshot capture for chat analysis
   startCapture(target, onChatAnalysis)
   liftIntoView()
@@ -364,13 +391,88 @@ function stopWatching(message) {
   target = null
   pendingTarget = null
   lastAlert = null
+  situation = null
+  askHistory = []
+  userName = ''
+  watchedRect = null // don't point at an old window position next time
   guard = 'pet'
   cooldownUntil = Date.now() + COOLDOWN_MS
   say(message, 2500)
 }
 
-// Called by screenshot.js when a settled change is detected
-async function onChatAnalysis(imageBase64) {
+// Slide the window to (x, y) instead of jumping
+function slideTo(x, y) {
+  if (!mainWin || mainWin.isDestroyed()) return
+  clearInterval(slideTimer)
+  const from = mainWin.getBounds()
+  const t0 = Date.now()
+  const MS = 500
+  slideTimer = setInterval(() => {
+    if (!mainWin || mainWin.isDestroyed()) return clearInterval(slideTimer)
+    const k = Math.min(1, (Date.now() - t0) / MS)
+    const e = 1 - Math.pow(1 - k, 3) // ease out
+    mainWin.setBounds({
+      x: Math.round(from.x + (x - from.x) * e),
+      y: Math.round(from.y + (y - from.y) * e),
+      width: from.width,
+      height: from.height
+    })
+    if (k >= 1) clearInterval(slideTimer)
+  }, 16)
+}
+
+// Move the cat next to the message it is talking about, without covering it.
+// spot = where the message is, as fractions of the watched window (found without the AI).
+const CAT_GAP = 12 // space between the message and the cat
+const CAT_SIDE = (BASE_W - 150) / 2 // empty space either side of the 150px cat inside the window
+const CAT_BODY_H = 150
+// Used when the message can't be located: chats scroll to the newest message, so it is almost
+// always just above the input box, near the bottom of the window.
+const FALLBACK_SPOT = { top: 0.78, bottom: 0.9, left: 0.3, right: 0.7 }
+function pointCatAt(spot) {
+  if (!mainWin || mainWin.isDestroyed()) return
+  // The watched window's position. If we somehow don't have it yet, use the front window
+  // only when it really is the watched one.
+  const rect =
+    watchedRect || (lastExternal && matchesTarget(target, lastExternal) ? lastExternal.rect : null)
+  if (!rect) {
+    if (is.dev) console.log('[guardian] cat not moved: watched window position unknown')
+    return
+  }
+  if (!spot && is.dev) {
+    console.log('[guardian] message position unknown, moving to the bottom of the chat')
+  }
+  const s = spot || FALLBACK_SPOT
+  const r = screen.screenToDipRect(null, rect) // physical pixels -> screen units
+  const msg = {
+    left: r.x + s.left * r.width,
+    right: r.x + s.right * r.width,
+    top: r.y + s.top * r.height,
+    bottom: r.y + s.bottom * r.height
+  }
+  const [w, h] = mainWin.getSize()
+  const wa = screen.getDisplayMatching(r).workArea
+  const bodyBottom = h - DOT_STRIP - TEXTBOX_STRIP // the cat's feet, measured from the window top
+  const lowest = wa.y + wa.height - h // keep the textbox strip on screen
+
+  let x
+  let y = (msg.top + msg.bottom) / 2 - (bodyBottom - CAT_BODY_H / 2) // beside it, centred on it
+  if (msg.right + CAT_GAP - CAT_SIDE + w <= wa.x + wa.width) {
+    x = msg.right + CAT_GAP - CAT_SIDE // to the right of the message
+  } else if (msg.left - CAT_GAP + CAT_SIDE - w >= wa.x) {
+    x = msg.left - CAT_GAP + CAT_SIDE - w // to the left
+  } else {
+    x = (msg.left + msg.right) / 2 - w / 2 // no room at the sides: just above it
+    y = msg.top - CAT_GAP - bodyBottom
+  }
+  x = Math.min(Math.max(x, wa.x), wa.x + wa.width - w)
+  y = Math.min(Math.max(y, wa.y), lowest)
+  slideTo(Math.round(x), Math.round(y))
+}
+
+// Called by screenshot.js when a settled change is detected.
+// spot: where the newest message is (fractions of the window), or null if unknown.
+async function onChatAnalysis(imageBase64, spot) {
   if (guard !== 'watching') return
   try {
     // Use window title as a proxy for the contact — imperfect but accepted for v1
@@ -378,11 +480,23 @@ async function onChatAnalysis(imageBase64) {
     const appName = target?.proc || ''
     const flagCtx = getFlagContext(appName, contactKey)
 
-    const result = await aiAdapter.analyzeChatScreenshot(imageBase64, flagCtx)
-    if (result.risk !== 'none' && result.message) {
+    const fresh = situation && Date.now() - situation.at < ALERT_TTL_MS
+    const result = await aiAdapter.analyzeChatScreenshot(imageBase64, flagCtx, userName, {
+      previous: fresh ? situation.summary : '',
+      spot
+    })
+    if (is.dev) {
+      const where = spot ? `${spot.top.toFixed(2)}-${spot.bottom.toFixed(2)}` : 'unknown'
+      console.log(`[guardian] analysed: risk=${result.risk} emote=${result.mood} spot=${where}`)
+    }
+    if (guard !== 'watching') return // stopped or paused while the AI was thinking
+    const reacts = result.risk !== 'none' || (result.mood && result.mood !== 'idle')
+    if (reacts && result.message) {
       showAlert(result.message, result.mood || 'displeased')
+      situation = { summary: result.summary || result.reason || result.message, at: Date.now() }
+      pointCatAt(spot)
       // Record the flag so repeat offenders are escalated
-      if (contactKey) {
+      if (result.risk !== 'none' && result.speaker !== 'child' && contactKey) {
         addFlag({ app: appName, contact: contactKey, level: result.risk, reason: result.reason })
       }
     }
@@ -407,6 +521,11 @@ function onForeground(info) {
 
   const now = Date.now()
   if (chat) {
+    // Keep the watched window's handle and position current (it can be moved or resized)
+    if (target && matchesTarget(target, info)) {
+      target.hwnd = info.hwnd
+      watchedRect = info.rect
+    }
     leftAt = 0
     if (!chatSince) chatSince = now
   } else {
@@ -468,7 +587,12 @@ function restartCat() {
   const old = mainWin
   clearTimeout(askTimer)
   clearTimeout(sayTimer)
+  clearInterval(slideTimer)
   stopCapture()
+  situation = null
+  askHistory = []
+  userName = ''
+  watchedRect = null
   guard = 'pet'
   target = null
   pendingTarget = null
@@ -553,6 +677,7 @@ app.whenReady().then(() => {
   // (A CSS drag region would swallow clicks, which breaks triple-click.)
   ipcMain.on('cat-drag', (_e, dx, dy) => {
     if (!mainWin || mainWin.isDestroyed()) return
+    clearInterval(slideTimer) // grabbing the cat stops it sliding
     const b = mainWin.getBounds()
     mainWin.setBounds({
       x: b.x + Math.round(Number(dx) || 0),
@@ -594,14 +719,33 @@ app.whenReady().then(() => {
 
   // AI Textbox: user asks cat a question
   ipcMain.handle('cat-ask', async (_e, text) => {
-    if (!text || typeof text !== 'string') return "Mrow? You didn't say anything."
-    if (text.length > 500) return "That's a lot of words! Can you make it shorter?"
-    try {
-      const reply = await aiAdapter.answerUserPrompt(text)
+    // Every answer goes into the speech bubble as the latest message, with an emote.
+    // It stays until the next question, or a new alert about the chat, replaces it.
+    const say = (reply, mood = 'idle') => {
+      showAlert(reply, mood)
       return reply
+    }
+    if (!text || typeof text !== 'string') return say("Mrow? You didn't say anything.")
+    if (text.length > 500) return say("That's a lot of words! Can you make it shorter?")
+    const me = text.match(/^\/me\s+(.{1,30})$/i)
+    if (me) {
+      userName = me[1].trim()
+      return say(`Okay, I'll remember you as ${userName} while I'm watching. Mrow!`)
+    }
+    try {
+      const fresh = situation && Date.now() - situation.at < ALERT_TTL_MS
+      const reply = await aiAdapter.answerUserPrompt(text, {
+        situation: fresh ? situation.summary : '',
+        history: askHistory
+      })
+      if (is.dev) console.log(`[AI] ask reply emote=${reply.mood}`)
+      askHistory = [...askHistory, { q: text.slice(0, 200), a: reply.text.slice(0, 200) }].slice(
+        -HISTORY_TURNS
+      )
+      return say(reply.text, reply.mood)
     } catch (err) {
       console.error('[AI] Error:', err.message)
-      return 'Oh no, my brain froze! Try again later. Mrow...'
+      return say('Oh no, my brain froze! Try again later. Mrow...')
     }
   })
 
