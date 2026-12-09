@@ -1,53 +1,47 @@
-Written for: developers and judges opening the project for the first time.
-
 # Purrtect
 
-Purrtect is a Windows desktop pet: a small transparent, always-on-top pixel-art cat built with Electron, React and Vite.
+Purrtect is a pixel cat that lives on your desktop and keeps an eye on your chats. If someone sends something sketchy, like asking for photos or pushing you to keep a secret, the cat reacts and walks over to that message so you know exactly what it's talking about. If someone says something kind, it dances.
 
-It has two modes:
+There's also a little box under the cat where you can ask it questions if you want a second opinion on something.
 
-- **Pet mode:** the cat idles, plays animations, and wanders around the desktop.
-- **Guardian mode (opt-in):** while you are in a chat app, the cat can notice risky messages and suggest calm next steps, such as not replying and telling a trusted adult.
-
-Current status: the AI is a **mock** that returns canned replies. No real AI provider is connected yet, and nothing leaves your computer. See [docs/PRIVACY.md](docs/PRIVACY.md).
+It's a Windows app made with Electron and React, and it uses the Gemini API to read the chat.
 
 ## Setup
 
-Requires Node.js and npm, on Windows.
+You'll need Windows, Node.js, and a free Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey).
 
 ```bash
+git clone <your-repo-url>
+cd purrtect
 npm install
+```
+
+Then make a file called `.env` in the project folder (right next to `package.json`) with this in it:
+
+```dotenv
+GEMINI_API_KEY="API KEY"
+```
+
+Swap in your real key, and don't commit this file. Then start the app:
+
+```bash
 npm run dev
 ```
 
-Optional `.env` file in the project root (git-ignored):
-
-```
-MAIN_VITE_AI_MODE=mock
-```
-
-Use only the mock mode for now. Real provider keys must never be placed in renderer code.
+If you skip the key, the app still runs, but the cat only gives canned answers.
 
 ## Using it
 
-- **Start Guardian mode:** triple-click the cat. It watches the window (or browser tab) that was in front before the click. Or open Discord: the cat asks in a bubble, and clicking **Yes** starts watching.
-- **Stop Guardian mode:** triple-click the cat again.
-- **Ask the cat:** while Guardian mode is on, type in the textbox under the cat and press Enter (Shift+Enter for a new line). The textbox is hidden when Guardian mode is off.
-- **See remembered contacts:** while Guardian mode is on, type `/flags` in the textbox. You can delete an entry or mark a contact as fine.
-- **Quit:** right-click the cat and choose **Quit Purrtect**.
-- **Restart the cat:** press **Ctrl+Alt+Shift+R** if it glitches or gets lost. It rebuilds the window and plays the startup intro again.
-- **Dev test:** in `npm run dev`, Ctrl+Alt+T shows a fake warning.
+Purrtect never watches anything unless you say so. Open Discord and the cat will ask if it should keep an eye on the chat, so just click Yes. You can also triple-click the cat while any chat window is in front of you. A green dot shows up under the cat while it's watching, and triple-clicking again stops it.
 
-## Build
+When something stands out, the cat changes mood (angry, sad, displeased, surprised, or dancing for kind messages) and a speech bubble pops up. Click the bubble to get rid of it. If you switch to another window, watching pauses until you come back.
 
-```bash
-npm run build:win     # Windows installer
-npm run build:unpack  # unpacked build for quick checks
-```
+The box under the cat is for asking it things. Type `/me` and your name so it knows which messages are yours, or `/flags` to see the contacts it has flagged. You can drag the cat around, right-click it to quit, and press `Ctrl + Alt + Shift + R` if it ever gets stuck.
 
-## Project docs
+## Privacy
 
-- [docs/PRIVACY.md](docs/PRIVACY.md): what data is handled, what is stored, and what is still open
-- [docs/TEST_CHECKLIST.md](docs/TEST_CHECKLIST.md): manual test steps by milestone
-- [docs/PROGRESS.md](docs/PROGRESS.md): milestone log
-- [docs/DECISIONS.md](docs/DECISIONS.md) and [docs/STATUS.md](docs/STATUS.md): decisions and status snapshots
+The cat only looks at the chat window it's watching. It crops a screenshot down to that window, sends it to Gemini, and never saves it. While it's watching, the cat hides itself from screen captures so it doesn't read its own speech bubble as a message. If you want to record a demo, set `HIDE_CAT_FROM_CAPTURE` to `false` in `screenshot.js`.
+
+## Heads up
+
+This only works on Windows for now, and it only detects Discord on its own (triple-clicking covers everything else). The AI gets things wrong sometimes, so the cat shouldn't replace talking to someone you trust.
