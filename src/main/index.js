@@ -625,6 +625,9 @@ function createWindow() {
   })
   mainWin = mainWindow
 
+  mainWindow.setAlwaysOnTop(true, 'screen-saver')
+  mainWindow.moveTop()
+
   // Windows shows its system window menu (Restore, Move, Size, Minimize, Maximize, Close)
   // when you right-click the drag region. Replace it with our Quit-only menu.
   mainWindow.on('system-context-menu', (event) => {
