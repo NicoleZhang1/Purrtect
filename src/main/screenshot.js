@@ -12,13 +12,7 @@
 import { desktopCapturer, screen, BrowserWindow } from 'electron'
 import { is } from '@electron-toolkit/utils'
 
-// Demo switch
-// true  = the cat is hidden from screen captures while watching (normal use). This also hides it
-//         from YOUR screenshots and screen recordings.
-// false = the cat shows up in screenshots and recordings. Use this while recording a demo. The
-//         AI will then also see the cat and its speech bubble in the chat picture, so it may
-//         react to the bubble's own text. Set it back to true afterwards.
-const HIDE_CAT_FROM_CAPTURE = false
+const HIDE_CAT_FROM_CAPTURE = true
 
 // Tuning constants
 const POLL_MS = 500 // how often to look at the chat (local only, no AI cost)
